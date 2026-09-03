@@ -90,6 +90,16 @@ function hasValidAdminToken(req, token) {
   return timingSafeMatch(authHeader.slice(prefix.length).trim(), token);
 }
 
+function hasValidAdminOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).origin === `http://${req.headers.host}`;
+  } catch {
+    return false;
+  }
+}
+
 function resolveManagedPath(filePath, label) {
   const resolved = path.resolve(CURRENT_DIR, filePath);
   if (!resolved.startsWith(CURRENT_DIR + path.sep)) {
@@ -334,6 +344,16 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
         'Cache-Control': 'no-store',
       });
       return res.end(JSON.stringify({ error: 'Unauthorized' }, null, 2));
+    }
+
+    if (u.pathname.startsWith('/api/') && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
+      if (!hasValidAdminOrigin(req)) {
+        return jsonResponse(res, 403, { error: 'Cross-origin request denied' });
+      }
+      const contentType = (req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+      if (contentType !== 'application/json') {
+        return jsonResponse(res, 415, { error: 'Content-Type must be application/json' });
+      }
     }
 
     (async () => {
