@@ -60,7 +60,6 @@ let fw = new FileWatcher(); // used to watch global files (config, html, ip list
 let services = new Map();   // used to watch services/*.json, but they are dynamically maped to this map (live reloaded, included, removed)
 let globalWhitelist;
 let globalBlacklist;
-let rememberedIps = new Map(); // In-memory IP storage for "rememberIp" authentication
 let defaultAuthHtmlFile = ""; // Initialize defaultAuthHtmlFile
 
 function isLoopbackHost(hostname) {
@@ -424,40 +423,22 @@ function connectionHandler(proxyConnection) {
           return proxyConnection.destroy();
         }
 
-        let bypassAuth = false;
-        if (serviceOptions.authRemembersIp && realIp) {
-          const lastAuthorized = rememberedIps.get(realIp + hostname);
-          if (lastAuthorized && (Date.now() - lastAuthorized < serviceOptions.authRemembersIpTtl)) {
-            LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_REMEMBERED] bypassing auth`);
-            bypassAuth = true;
+        // Check authorization
+        let authorized = false;
+        const authTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
+        for (let i = 0; i < authTypes.length; i++) {
+          const isLast = i === authTypes.length - 1;
+          authorized = checkAuthorization(authTypes[i].toLowerCase(), isLast);
+          if (authorized) {
+            LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED] Authenticated`);
+            break;
           }
-          // ip not on rememberlist, just continue with check as normal
         }
 
-        // Check authorization
-        if (bypassAuth === false) {
-
-          let authorized = false;
-          const authTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
-          for (let i = 0; i < authTypes.length; i++) {
-            const isLast = i === authTypes.length - 1;
-            authorized = checkAuthorization(authTypes[i].toLowerCase(), isLast);
-            if (authorized) {
-              LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED] Authenticated`);
-              // successfully authorized; add to remembered ips
-              if (serviceOptions.authRemembersIp && realIp) {
-                LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_REMEMBER] Added to rememberedIps`);
-                rememberedIps.set(realIp + hostname, Date.now());
-              }
-              break;
-            }
-          }
-
-          // Authorization DENIED!
-          if (!authorized) {
-            LOG.AUTH_DENIED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED] Connection refused`);
-            return;
-          }
+        // Authorization DENIED!
+        if (!authorized) {
+          LOG.AUTH_DENIED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED] Connection refused`);
+          return;
         }
 
       }

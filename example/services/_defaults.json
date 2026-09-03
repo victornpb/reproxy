@@ -13,8 +13,6 @@
     "customAuthHeader": "X-HTTP-Reverse-Proxy-Authorization",
     "authCookie": "HTTP-Reverse-Proxy-Authorization",
     "cookieMaxAge": 86400,
-    "authRemembersIp": false,
-    "authRemembersIpTtl": 86400,
     "forceUri": null,
     "redirect": null,
     "modifiedHeaders": {

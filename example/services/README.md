@@ -46,8 +46,6 @@ You can use this to disable a service or to have drafts.
     "customAuthHeader": "X-HTTP-Reverse-Proxy-Authorization",          // Cookie used for custom header based authorization
     "authCookie": "HTTP-Reverse-Proxy-Authorization",                  // Cookie used for cookie based authorization
     "cookieMaxAge": 86400,                                             // How long the authorization cookie lasts
-    "authRemembersIp": false,                                          // Skip re-authentication for IPs that have previously proven themselves
-    "authRemembersIpTtl": 86400,                                       // How long the IP will be remembered
     "forceUri": "/test",                                               // Force a specific URI/path
     "redirect": "https://google.com",                                  // Redirect
     "modifiedHeaders": {                                               // Remove or change HTTP headers, you will probably need to change the Host header to the server hostname and remove any proxy related headers

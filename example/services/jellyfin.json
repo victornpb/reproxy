@@ -5,6 +5,5 @@
     "auth": false,
     "authType": "basic",
     "authPassword": "password",
-    "rememberIp": true,
     "useTls": false
 }
