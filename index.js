@@ -356,35 +356,15 @@ function connectionHandler(proxyConnection) {
         return proxyConnection.destroy();
       }
 
-      // Find service to handle this request using wildcard, IP mapping, and Referer-based adjustment
-      let serviceResult = findService(services, hostname, uri, headers);
+      // Find service to handle this request using wildcard matching.
+      let serviceResult = findService(services, hostname);
       if (!serviceResult) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[PROXY_SERVICE_NOT_FOUND] tried to reach unknown hostname ${hostname}`);
         return proxyConnection.destroy();
       }
-      let service = serviceResult;
-      if (serviceResult.service) {
-        service = serviceResult.service;
-        if (serviceResult.stripPath) {
-          // If original URI doesn't already contain the stripPath,
-          // attempt to adjust using the Referer header.
-          if (!uri.startsWith(serviceResult.stripPath)) {
-            const referer = getHeader(headers, "Referer");
-            if (referer) {
-              try {
-                const refererUrl = new URL(referer);
-                let prefix = refererUrl.pathname;
-                if (prefix.endsWith("/")) prefix = prefix.slice(0, -1);
-                uri = prefix + uri;
-              } catch(e) {}
-            }
-          }
-          // Strip the prefix.
-          uri = uri.slice(serviceResult.stripPath.length) || "/";
-        }
-      }
+      const service = serviceResult;
 
-      if (serviceResult?.enabled === false) {
+      if (service.enabled === false) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[PROXY_SERVICE_DSIABLED tried to reach a disabled service at ${hostname}`);
         return proxyConnection.destroy();
       }
