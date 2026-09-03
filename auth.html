@@ -37,7 +37,6 @@
 
     window.onload = function init() {
       form = document.querySelector("form");
-      form.onsubmit = login;
       username = document.querySelector("#proxy_login__username");
       password = document.querySelector("#proxy_login__password");
 
@@ -49,29 +48,6 @@
       }
     };
 
-    function login(e) {
-      if (e) e.preventDefault();
-      if (simplePass) {
-        if (!password.value) return;
-        setCookie(authCookie, password.value, { maxAge: cookieMaxAge });
-        location.reload(true);
-      } else {
-        if (!username.value || !password.value) return;
-        setCookie(authCookie, `${username.value}:${password.value}`, { maxAge: cookieMaxAge });
-        location.reload(true);
-      }
-    }
-
-    function setCookie(name, value, options = {}) {
-      const { path = '/', maxAge, domain, secure, httpOnly, sameSite } = options;
-      let cookie = `${name}=${value}; path=${path}`;
-      if (maxAge !== undefined) cookie += `; max-age=${maxAge}`;
-      if (domain) cookie += `; domain=${domain}`;
-      if (secure) cookie += `; secure`;
-      if (httpOnly) cookie += `; httponly`;
-      if (sameSite) cookie += `; samesite=${sameSite}`;
-      document.cookie = cookie;
-    }
   </script>
 
   <link href="https://fonts.googleapis.com/css?family=Open+Sans:400,700" rel="stylesheet">

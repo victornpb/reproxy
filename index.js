@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const net = require("net");
 const tls = require("tls");
+const crypto = require("crypto");
 const path = require('path');
 const fs = require("fs");
 const adminServer = require("./admin");
@@ -60,6 +61,7 @@ let fw = new FileWatcher(); // used to watch global files (config, html, ip list
 let services = new Map();   // used to watch services/*.json, but they are dynamically maped to this map (live reloaded, included, removed)
 let globalWhitelist;
 let globalBlacklist;
+const authSessions = new Map();
 let defaultAuthHtmlFile = ""; // Initialize defaultAuthHtmlFile
 
 function isLoopbackHost(hostname) {
@@ -411,6 +413,30 @@ function connectionHandler(proxyConnection) {
           return proxyConnection.destroy();
         }
 
+        const configuredAuthTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
+        if (configuredAuthTypes.some(type => ["form", "cookies"].includes(String(type).toLowerCase())) && method === "POST" && uri.startsWith("/proxy_authentication")) {
+          const form = new URLSearchParams(rawDataBuffer.toString("utf8"));
+          const username = form.get(`proxy_username_${hostname}`) || "";
+          const password = form.get(`proxy_password_${hostname}`) || "";
+          const credential = username ? `${username}:${password}` : password;
+          if (testCredentials(serviceOptions, credential)) {
+            const token = crypto.randomBytes(32).toString("base64url");
+            authSessions.set(token, {
+              hostname,
+              passwordConfig: JSON.stringify(serviceOptions.authPassword),
+              expiresAt: Date.now() + (Number(serviceOptions.cookieMaxAge) * 1000),
+            });
+            const secure = proxyConfig.tls ? "; Secure" : "";
+            return proxyConnection.end(
+              `${httpVer} 302 Found\r\n` +
+              `Location: /\r\n` +
+              `Set-Cookie: ${serviceOptions.authCookie}=${token}; Path=/; Max-Age=${serviceOptions.cookieMaxAge}; HttpOnly; SameSite=Lax${secure}\r\n` +
+              `Connection: close\r\n` +
+              `Content-Length: 0\r\n\r\n`
+            );
+          }
+        }
+
         // Check authorization
         let authorized = false;
         const authTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
@@ -434,37 +460,12 @@ function connectionHandler(proxyConnection) {
       function checkAuthorization(authType, shouldSendFailResp) {
 
         const simplePass = typeof serviceOptions.authPassword !== "object";
-        
-        function testCredentials(serviceOptions, credential) {
-          if (!credential) return false;
-          
-          let username = "";
-          let password = credential;
-
-          const index = credential.indexOf(":");
-          if (index !== -1) {
-            username = credential.slice(0, index);
-            password = credential.slice(index + 1);
-          }
-
-          if (typeof serviceOptions.authPassword === "string") {
-            return serviceOptions.authPassword === password;
-          }
-          if (Array.isArray(serviceOptions.authPassword)) {
-            return serviceOptions.authPassword.includes(password);
-          }
-          if (typeof serviceOptions.authPassword === 'object') {
-            return Object.hasOwn(serviceOptions.authPassword, username) &&
-              serviceOptions.authPassword[username] === password;
-          }
-          return false;
-        }
-        
 
         if (authType === "form" || authType === "cookies") {
           const cookies = parseCookies(getHeader(headers, "Cookie") || "");
           const authCookie = cookies[serviceOptions.authCookie];
-          if (testCredentials(serviceOptions, authCookie)) {
+          const session = authSessions.get(authCookie);
+          if (session && session.hostname === hostname && session.expiresAt > Date.now() && session.passwordConfig === JSON.stringify(serviceOptions.authPassword)) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED_COOKIE] Authorized via cookie`);
             // Remove cookie before sending to server
             delete cookies[serviceOptions.authCookie];
@@ -540,6 +541,24 @@ function connectionHandler(proxyConnection) {
 
         LOG.AUTH_ERROR && console.error(timestamp(), ipFormatted, '→', hostname, `[AUTH_REFUSED_INVALID_CONFIG] Error Service misconfigured! "${authType}" is not a valid authType!`);
         proxyConnection.destroy();
+        return false;
+      }
+
+      function testCredentials(serviceOptions, credential) {
+        if (!credential) return false;
+
+        let username = "";
+        let password = credential;
+        const index = credential.indexOf(":");
+        if (index !== -1) {
+          username = credential.slice(0, index);
+          password = credential.slice(index + 1);
+        }
+        if (typeof serviceOptions.authPassword === "string") return serviceOptions.authPassword === password;
+        if (Array.isArray(serviceOptions.authPassword)) return serviceOptions.authPassword.includes(password);
+        if (typeof serviceOptions.authPassword === 'object') {
+          return Object.hasOwn(serviceOptions.authPassword, username) && serviceOptions.authPassword[username] === password;
+        }
         return false;
       }
 
