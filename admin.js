@@ -141,9 +141,12 @@ on('POST', '/api/services', async (req, res) => {
 });
 
 on('GET', '/api/services/:name', async (req, res, p) => {
-  if (!validateName(p.name)) return jsonResponse(res, 403, { error: 'Invalid name' });
-
-  const file = path.join(SERVICES_DIR, p.name + '.json');
+  let file;
+  try {
+    file = getServiceFile(p.name);
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message });
+  }
   try {
     const text = await fs.readFile(file, 'utf8');
     const cfg = JSON.parse(text);
@@ -154,9 +157,12 @@ on('GET', '/api/services/:name', async (req, res, p) => {
 });
 
 on('PUT', '/api/services/:name', async (req, res, p) => {
-  if (!validateName(p.name)) return jsonResponse(res, 403, { error: 'Invalid name' });
-  
-  const file = path.join(SERVICES_DIR, p.name + '.json');
+  let file;
+  try {
+    file = getServiceFile(p.name);
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message });
+  }
   try {
     await fs.access(file);
   } catch {
@@ -173,9 +179,12 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
 });
 
 on('DELETE', '/api/services/:name', async (req, res, p) => {
-  if (!validateName(p.name)) return jsonResponse(res, 403, { error: 'Invalid name' });
-  
-  const file = path.join(SERVICES_DIR, p.name + '.json');
+  let file;
+  try {
+    file = getServiceFile(p.name);
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message });
+  }
   try {
     await fs.unlink(file);
     res.writeHead(204);
@@ -199,21 +208,15 @@ on('PUT', '/api/config', async (req, res) => {
   let cfg;
   try {
     cfg = await parseBody(req);
-    // validate whitelist and blacklist paths are traversable
+    // validate whitelist and blacklist paths stay inside the working directory
     if (cfg.whitelist) {
-      const resolved = path.resolve(cfg.whitelist);
-      if (!resolved.startsWith(CURRENT_DIR + path.sep)) {
-        return jsonResponse(res, 400, { error: 'Invalid whitelist path' });
-      }
+      resolveManagedPath(cfg.whitelist, 'whitelist');
     }
     if (cfg.blacklist) {
-      const resolved = path.resolve(cfg.blacklist);
-      if (!resolved.startsWith(CURRENT_DIR + path.sep)) {
-        return jsonResponse(res, 400, { error: 'Invalid blacklist path' });
-      }
+      resolveManagedPath(cfg.blacklist, 'blacklist');
     }
-  } catch {
-    return jsonResponse(res, 400, { error: 'Invalid JSON' });
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   try {
     await fs.writeFile(CONFIG_FILE, JSON.stringify(cfg, null, 2));
@@ -229,10 +232,10 @@ on('GET', '/api/whitelist', async (req, res) => {
     const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
     const cfg = JSON.parse(cfgText);
     if (!cfg.whitelist) throw new Error('No whitelist path configured');
-    const content = await fs.readFile(cfg.whitelist, 'utf8');
+    const content = await fs.readFile(resolveManagedPath(cfg.whitelist, 'whitelist'), 'utf8');
     jsonResponse(res, 200, { path: cfg.whitelist, content });
   } catch (e) {
-    jsonResponse(res, 500, { error: e.message });
+    jsonResponse(res, e.statusCode || 500, { error: e.message });
   }
 });
 
@@ -240,17 +243,17 @@ on('PUT', '/api/whitelist', async (req, res) => {
   let body;
   try {
     body = await parseBody(req);
-  } catch {
-    return jsonResponse(res, 400, { error: 'Invalid JSON' });
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   try {
     const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
     const cfg = JSON.parse(cfgText);
     if (!cfg.whitelist) throw new Error('No whitelist path configured');
-    await fs.writeFile(cfg.whitelist, body.content, 'utf8');
+    await fs.writeFile(resolveManagedPath(cfg.whitelist, 'whitelist'), body.content, 'utf8');
     jsonResponse(res, 200, { path: cfg.whitelist, content: body.content });
   } catch (e) {
-    jsonResponse(res, 500, { error: e.message });
+    jsonResponse(res, e.statusCode || 500, { error: e.message });
   }
 });
 
@@ -260,10 +263,10 @@ on('GET', '/api/blacklist', async (req, res) => {
     const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
     const cfg = JSON.parse(cfgText);
     if (!cfg.blacklist) throw new Error('No blacklist path configured');
-    const content = await fs.readFile(cfg.blacklist, 'utf8');
+    const content = await fs.readFile(resolveManagedPath(cfg.blacklist, 'blacklist'), 'utf8');
     jsonResponse(res, 200, { path: cfg.blacklist, content });
   } catch (e) {
-    jsonResponse(res, 500, { error: e.message });
+    jsonResponse(res, e.statusCode || 500, { error: e.message });
   }
 });
 
@@ -278,7 +281,7 @@ on('PUT', '/api/blacklist', async (req, res) => {
     const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
     const cfg = JSON.parse(cfgText);
     if (!cfg.blacklist) throw new Error('No blacklist path configured');
-    await fs.writeFile(cfg.blacklist, body.content, 'utf8');
+    await fs.writeFile(resolveManagedPath(cfg.blacklist, 'blacklist'), body.content, 'utf8');
     jsonResponse(res, 200, { path: cfg.blacklist, content: body.content });
   } catch (e) {
     jsonResponse(res, 500, { error: e.message });
