@@ -76,10 +76,15 @@ function ipMatch(ip, matches) {
  */
 function getHeaders(splitHeaders) {
   const headers = {};
+  const names = new Set();
   for (let i = 0; i < splitHeaders.length; i++) {
     const header = splitHeaders[i];
     const m = header.match(headersRegex);
-    if (m) headers[m[1]] = m[2];
+    if (!m) continue;
+    const name = m[1].toLowerCase();
+    if (names.has(name)) return null;
+    names.add(name);
+    headers[m[1]] = m[2];
   }
   return headers;
 }

@@ -313,6 +313,10 @@ function connectionHandler(proxyConnection) {
 
     const rawHeadersBuffer = headerBuffer.subarray(0, idx);
     const rawDataBuffer = headerBuffer.subarray(idx + HEADER_SEPARATOR.length);
+    if (rawHeadersBuffer.length > MAX_REQUEST_HEADER_BYTES) {
+      LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_HEADER_TOO_LARGE] Request headers exceeded ${MAX_REQUEST_HEADER_BYTES} bytes.`);
+      return destroyBothConnections();
+    }
     headerBuffer = Buffer.alloc(0);
 
     const rawHeaders = rawHeadersBuffer.toString("latin1");
@@ -322,6 +326,10 @@ function connectionHandler(proxyConnection) {
     if (requestLine) {
       // Get headers
       const headers = getHeaders(splitHeaders);
+      if (!headers) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_DUPLICATE_HEADER] Duplicate header names are not accepted.`);
+        return destroyBothConnections();
+      }
       const transferEncoding = getHeader(headers, "Transfer-Encoding");
       if (transferEncoding) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_TRANSFER_ENCODING] Transfer-Encoding is not supported safely by this proxy.`);
@@ -335,7 +343,7 @@ function connectionHandler(proxyConnection) {
 
       const contentLengthHeader = getHeader(headers, "Content-Length");
       const contentLength = contentLengthHeader === undefined ? 0 : Number(contentLengthHeader);
-      if (!Number.isInteger(contentLength) || contentLength < 0) {
+      if (!Number.isSafeInteger(contentLength) || (contentLengthHeader !== undefined && !/^(0|[1-9][0-9]*)$/.test(contentLengthHeader))) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_INVALID_CONTENT_LENGTH] Invalid Content-Length "${contentLengthHeader}".`);
         return destroyBothConnections();
       }
