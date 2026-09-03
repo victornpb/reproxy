@@ -588,11 +588,15 @@
                   <input type="text" v-model="currService.config.serverHostname">
                 </label>
                 <label>Service Port:<input type="number" v-model.number="currService.config.serverPort"></label>
-                <label>
-                  <input type="checkbox" v-model="currService.config.useTls"> Use TLS
-                  <small>(Enable TLS if this service is running on HTTPS)</small>
-                </label>
-              </fieldset>
+	                <label>
+	                  <input type="checkbox" v-model="currService.config.useTls"> Use TLS
+	                  <small>(Enable TLS if this service is running on HTTPS)</small>
+	                </label>
+	                <label>
+	                  <input type="checkbox" v-model="currService.config.rejectUnauthorized" :disabled="!currService.config.useTls"> Verify upstream TLS certificate
+	                  <small>(Disable only for intentionally trusted self-signed or internal certificates)</small>
+	                </label>
+	              </fieldset>
 
               <fieldset>
                 <legend>
@@ -805,16 +809,17 @@
         async editService(name) {
           if (!name) {
             this.currService = {
-              name: '',
-              config: {
-                enabled: false,
-                proxyHostnames: [],
-                serverHostname: '',
-                serverPort: null,
-                useTls: false,
-                authType: '',
-                authUser: '',
-                authPassword: ''
+	              name: '',
+	              config: {
+	                enabled: false,
+	                proxyHostnames: [],
+	                serverHostname: '',
+	                serverPort: null,
+	                useTls: false,
+	                rejectUnauthorized: true,
+	                authType: '',
+	                authUser: '',
+	                authPassword: ''
               }
             };
           } else {

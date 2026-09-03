@@ -31,6 +31,7 @@ You can use this to disable a service or to have drafts.
     "serverHostname": "10.0.0.11",                                     // The hostname to connect to
     "serverPort": 443,                                                 // The port to connect to
     "useTls": true,                                                    // Connect using TLS (HTTPS)
+    "rejectUnauthorized": true,                                        // Verify upstream TLS certificates. Set to false only when you intentionally accept self-signed/internal certs.
     "whitelist": "whitelist.json",                                     // Path to custom whitelist for server
     "blacklist": null,                                                 // Path to custom blacklist for server
     "realIpHeader": "CF-Connecting-Ip",                                // Header that contains real IP if behind another proxy
@@ -61,7 +62,7 @@ You can use this to disable a service or to have drafts.
             "data": "User-agent: *\nDisallow: /"
         }
     },
-    "additionalServerOptions": { }                                    // Additional options for when connecting to server, useful for stuff like SNI
+    "additionalServerOptions": { }                                     // Additional options for when connecting to server, useful for stuff like SNI
 }
 ```
 

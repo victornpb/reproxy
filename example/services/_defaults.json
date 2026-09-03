@@ -3,6 +3,7 @@
         "HTTP/1.1"
     ],
     "useTls": false,
+    "rejectUnauthorized": true,
     "whitelist": "",
     "blacklist": "",
     "realIpHeader": "CF-Connecting-IP",

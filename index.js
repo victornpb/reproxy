@@ -629,7 +629,7 @@ function connectionHandler(proxyConnection) {
         connectionToService = (serviceOptions.useTls ? tls : net).connect({
           host: serviceOptions.serverHostname,
           port: serviceOptions.serverPort,
-          rejectUnauthorized: false,
+          rejectUnauthorized: serviceOptions.rejectUnauthorized !== false,
           ...serviceOptions.additionalServerOptions
         });
 

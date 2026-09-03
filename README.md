@@ -47,6 +47,10 @@ For example: `plex.yourdomain.com` → `localhost:32400`
 4. Customize you proxy editing files  
   *(for instructions check the [readme](./example/) inside your folder)*
 
+Security notes:
+- The admin UI now binds to `127.0.0.1` by default. If you expose it on another host, set `adminToken`.
+- Upstream TLS certificate validation is enabled by default when `useTls` is `true`. Only set `rejectUnauthorized: false` for intentionally trusted self-signed/internal certs.
+
 5. Start the proxy  
     ```sh
     # Just run this commmand inside your proxy folder
