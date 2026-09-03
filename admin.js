@@ -10,6 +10,7 @@ const CURRENT_DIR = process.cwd();
 const ADMIN_HTML = path.join(CLI_PATH, 'admin.html');
 const SERVICES_DIR = path.join(CURRENT_DIR, '/services/');
 const CONFIG_FILE = path.join(CURRENT_DIR, 'config.json');
+const DEFAULT_BODY_LIMIT = 1024 * 1024;
 
 const routes = [];
 function on(method, pattern, handler) {
@@ -26,23 +27,35 @@ function jsonResponse(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
   });
   res.end(body);
 }
 
-function parseBody(req) {
+function parseBody(req, limit = DEFAULT_BODY_LIMIT) {
   return new Promise((resolve, reject) => {
-    let body = '';
-    req.on('data', chunk => body += chunk);
+    let size = 0;
+    const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
       if (!body) return resolve({});
       try {
         const parsed = JSON.parse(body);
         resolve(parsed);
       } catch (e) {
-        reject(new Error('Invalid JSON'));
+        reject(Object.assign(new Error('Invalid JSON'), { statusCode: 400 }));
       }
     });
+    req.on('error', reject);
   });
 }
 
@@ -95,7 +108,11 @@ function getServiceFile(name) {
 on('GET', '/', async (req, res) => {
   try {
     const content = await fs.readFile(ADMIN_HTML, 'utf8');
-    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.writeHead(200, {
+      'Content-Type': 'text/html',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
     res.end(content);
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -124,14 +141,19 @@ on('POST', '/api/services', async (req, res) => {
   let body;
   try {
     body = await parseBody(req);
-  } catch {
-    return jsonResponse(res, 400, { error: 'Invalid JSON' });
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   const { name, config } = body;
   if (!name || typeof config !== 'object' || config === null) {
     return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
   }
-  const file = path.join(SERVICES_DIR, name + '.json');
+  let file;
+  try {
+    file = getServiceFile(name);
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message });
+  }
   try {
     await fs.access(file);
     return jsonResponse(res, 400, { error: 'Already exists' });
@@ -171,8 +193,8 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
   let cfg;
   try {
     cfg = await parseBody(req);
-  } catch {
-    return jsonResponse(res, 400, { error: 'Invalid JSON' });
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   await fs.writeFile(file, JSON.stringify(cfg, null, 2));
   jsonResponse(res, 200, { name: p.name, config: cfg });
@@ -274,8 +296,8 @@ on('PUT', '/api/blacklist', async (req, res) => {
   let body;
   try {
     body = await parseBody(req);
-  } catch {
-    return jsonResponse(res, 400, { error: 'Invalid JSON' });
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   try {
     const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
@@ -284,7 +306,7 @@ on('PUT', '/api/blacklist', async (req, res) => {
     await fs.writeFile(resolveManagedPath(cfg.blacklist, 'blacklist'), body.content, 'utf8');
     jsonResponse(res, 200, { path: cfg.blacklist, content: body.content });
   } catch (e) {
-    jsonResponse(res, 500, { error: e.message });
+    jsonResponse(res, e.statusCode || 500, { error: e.message });
   }
 });
 
