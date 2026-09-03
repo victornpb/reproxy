@@ -29,6 +29,8 @@ const {
 
 const CLINAME = 'proxy-cli';
 const EXAMPLE_DIR = path.join(__dirname, "example");
+const HEADER_SEPARATOR = Buffer.from('\r\n\r\n');
+const MAX_REQUEST_HEADER_BYTES = 64 * 1024;
 
 global.LOG = LogFlag([
   "PROXY_ERROR",
@@ -282,25 +284,68 @@ function connectionHandler(proxyConnection) {
   }
 
   let connectionToService;
+  let headerBuffer = Buffer.alloc(0);
+  let headerParsed = false;
+  let remainingBodyBytes = 0;
 
   proxyConnection.on("data", data => {
-    const dataStr = data.toString();
-    let rawHeaders = dataStr;
-    let rawData = '';
-    
-    const sep = '\r\n\r\n';
-    const idx = dataStr.indexOf(sep);
-    if (idx !== -1) {
-      rawHeaders = dataStr.slice(0, idx);
-      rawData = dataStr.slice(idx + sep.length);
+    if (headerParsed) {
+      if (remainingBodyBytes <= 0) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_EXTRA_REQUEST_DATA] Multiple requests per connection are not allowed.`);
+        return destroyBothConnections();
+      }
+      if (data.length > remainingBodyBytes) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_PIPELINED_REQUEST] Request body exceeded declared Content-Length.`);
+        return destroyBothConnections();
+      }
+      remainingBodyBytes -= data.length;
+      return writeServerConnection(data);
     }
 
+    headerBuffer = Buffer.concat([headerBuffer, data]);
+    const idx = headerBuffer.indexOf(HEADER_SEPARATOR);
+    if (idx === -1) {
+      if (headerBuffer.length > MAX_REQUEST_HEADER_BYTES) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_HEADER_TOO_LARGE] Request headers exceeded ${MAX_REQUEST_HEADER_BYTES} bytes.`);
+        return destroyBothConnections();
+      }
+      return;
+    }
+
+    const rawHeadersBuffer = headerBuffer.subarray(0, idx);
+    const rawDataBuffer = headerBuffer.subarray(idx + HEADER_SEPARATOR.length);
+    headerBuffer = Buffer.alloc(0);
+
+    const rawHeaders = rawHeadersBuffer.toString("latin1");
     const splitHeaders = rawHeaders.split('\r\n');
     let [requestLine, method, uri, httpVer] = splitHeaders.splice(0, 1)[0].match(requestLineRegex) || []; // Get and remove request line from headers
 
     if (requestLine) {
       // Get headers
       const headers = getHeaders(splitHeaders);
+      const transferEncoding = getHeader(headers, "Transfer-Encoding");
+      if (transferEncoding) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_TRANSFER_ENCODING] Transfer-Encoding is not supported safely by this proxy.`);
+        return proxyConnection.end(
+          `${httpVer} 501 Not Implemented\r\n` +
+          `Connection: close\r\n` +
+          `Content-Length: 0\r\n` +
+          `\r\n`
+        );
+      }
+
+      const contentLengthHeader = getHeader(headers, "Content-Length");
+      const contentLength = contentLengthHeader === undefined ? 0 : Number(contentLengthHeader);
+      if (!Number.isInteger(contentLength) || contentLength < 0) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_INVALID_CONTENT_LENGTH] Invalid Content-Length "${contentLengthHeader}".`);
+        return destroyBothConnections();
+      }
+      if (rawDataBuffer.length > contentLength) {
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_PIPELINED_REQUEST] Multiple requests in a single client packet are not allowed.`);
+        return destroyBothConnections();
+      }
+      remainingBodyBytes = contentLength - rawDataBuffer.length;
+      headerParsed = true;
 
       let realIp = serviceDefaults.realIpHeader ? headers[serviceDefaults.realIpHeader] : null;
       let ipFormatted = realIp ? `🏛️ ${ip} 🖥 ${realIp}` : `🖥 ${ip}`;
@@ -530,10 +575,12 @@ function connectionHandler(proxyConnection) {
       // Is redirect
       if (serviceOptions.redirect) {
         LOG.CONNECTION_INFO && console.log(timestamp(), ipFormatted, '→', hostname, `[REQUEST_REDIRECTED] redirected to ${serviceOptions.redirect}`);
-        return proxyConnection.end(`${httpVer} 302 Found\r\nLocation: ${serviceOptions.redirect}\r\n\r\n`);
+        return proxyConnection.end(`${httpVer} 302 Found\r\nLocation: ${serviceOptions.redirect}\r\nConnection: close\r\n\r\n`);
       }
 
       // Modify headers
+      setHeader(headers, "Connection", "close");
+      setHeader(headers, "Proxy-Connection");
       Object.entries(serviceOptions.modifiedHeaders || {}).forEach(([header, value]) => {
         if (value === true) return;
 
@@ -555,7 +602,7 @@ function connectionHandler(proxyConnection) {
       // TODO: make this better
       const bypassOptions = serviceOptions.uriBypass?.[uri];
       if (bypassOptions) {
-        const bypassHeaders = objectDefaults(bypassOptions.headers, { "Content-Length": bypassOptions.data.length || 0 });
+        const bypassHeaders = objectDefaults(bypassOptions.headers, { "Content-Length": bypassOptions.data.length || 0, "Connection": "close" });
         return proxyConnection.write(`${httpVer} ${bypassOptions.statusCode || 200} ${bypassOptions.statusMessage || ""}\r\n${Object.entries(bypassHeaders).map(i => `${i[0]}: ${i[1]}`).join("\r\n")}\r\n\r\n${bypassOptions.data || ""}`);
       }
 
@@ -563,17 +610,16 @@ function connectionHandler(proxyConnection) {
       const reconstructedData = Buffer.concat([
         Buffer.from(`${method} ${serviceOptions.forceUri || uri} ${httpVer}`), // Request line
         Buffer.from("\r\n"), // New line
-        Buffer.from(Object.entries(headers).map(i => `${i[0]}: ${i[1]}`).join("\r\n")), // Headers
+        Buffer.from(Object.entries(headers).map(i => `${i[0]}: ${i[1]}`).join("\r\n"), "latin1"), // Headers
         Buffer.from("\r\n\r\n"), // New line before data
-        Buffer.from(rawData) // Data
+        rawDataBuffer // Data
       ]);
 
       // console.log(timestamp(), ipFormatted, '→', hostname, reconstructedData.toString());
 
       if (connectionToService && connectionToService.hostname!==hostname) {
         LOG.CONNECTION_ERROR && console.warn(timestamp(), "[SERVICE_CONNECTION_ERROR] Switching hosts mid connection",connectionToService.hostname, hostname);
-        closeServerConnection();
-        connectionToService = undefined;
+        return destroyBothConnections();
       }
 
       if (!connectionToService) {
@@ -602,7 +648,8 @@ function connectionHandler(proxyConnection) {
 
       writeServerConnection(reconstructedData); // Write changed data if this buffer contains headers
     } else {
-      writeServerConnection(data); // Write unchanged data if this buffer does not contain headers
+      LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_INVALID_REQUEST_LINE] Failed to parse the request line.`);
+      destroyBothConnections();
     }
   });
 
@@ -615,8 +662,12 @@ function connectionHandler(proxyConnection) {
   });
   proxyConnection.on("drain", () => connectionToService?.resume());
 
-  function closeServerConnection() { if (connectionToService && !connectionToService.ended) connectionToService.end() }
-  function closeProxyConnection() { if (proxyConnection && !proxyConnection.ended) proxyConnection.end() }
+  function destroyBothConnections() {
+    closeServerConnection(true);
+    closeProxyConnection(true);
+  }
+  function closeServerConnection(force = false) { if (connectionToService && !connectionToService.ended) force ? connectionToService.destroy() : connectionToService.end() }
+  function closeProxyConnection(force = false) { if (proxyConnection && !proxyConnection.ended) force ? proxyConnection.destroy() : proxyConnection.end() }
   function writeServerConnection(data) { if (connectionToService && !connectionToService.ended) if (!connectionToService.write(data)) proxyConnection.pause() }
   function writeProxyConnection(data) { if (proxyConnection && !proxyConnection.ended) if (!proxyConnection.write(data)) connectionToService.pause() }
 }
