@@ -61,6 +61,10 @@ let globalBlacklist;
 let rememberedIps = new Map(); // In-memory IP storage for "rememberIp" authentication
 let defaultAuthHtmlFile = ""; // Initialize defaultAuthHtmlFile
 
+function isLoopbackHost(hostname) {
+  return ['127.0.0.1', '::1', 'localhost'].includes(hostname);
+}
+
 function main() {
   const args = process.argv.slice(2);
   const command = args[0];
@@ -77,8 +81,18 @@ function main() {
     startProxy();
     // Start admin server
     if (proxyConfig.adminPort) {
-      LOG.PROXY_INFO && console.log(timestamp(), `[ADMIN_SERVER] Starting admin server on port ${proxyConfig.adminPort}...`);
-      adminServer.startServer(proxyConfig.adminPort);
+      const adminHostname = proxyConfig.adminHostname || '127.0.0.1';
+      const adminToken = proxyConfig.adminToken || null;
+      if (!adminToken && !isLoopbackHost(adminHostname)) {
+        LOG.PROXY_ERROR && console.error(timestamp(), `[ADMIN_SERVER] Refusing to expose the admin server on ${adminHostname}:${proxyConfig.adminPort} without adminToken.`);
+      } else {
+        LOG.PROXY_INFO && console.log(timestamp(), `[ADMIN_SERVER] Starting admin server on ${adminHostname}:${proxyConfig.adminPort}...`);
+        adminServer.startServer({
+          port: proxyConfig.adminPort,
+          hostname: adminHostname,
+          token: adminToken,
+        });
+      }
     }
   }
   else {

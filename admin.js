@@ -1,4 +1,5 @@
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs').promises;
 const path = require('path');
 const { URL } = require('url');
@@ -45,6 +46,52 @@ function parseBody(req) {
   });
 }
 
+function normalizeStartOptions(portOrOptions, maybeOptions) {
+  if (typeof portOrOptions === 'object' && portOrOptions !== null) {
+    return {
+      port: portOrOptions.port ?? 3001,
+      hostname: portOrOptions.hostname ?? '127.0.0.1',
+      token: portOrOptions.token ?? null,
+    };
+  }
+
+  return {
+    port: portOrOptions ?? 3001,
+    hostname: maybeOptions?.hostname ?? '127.0.0.1',
+    token: maybeOptions?.token ?? null,
+  };
+}
+
+function timingSafeMatch(actual = '', expected = '') {
+  const actualBuffer = Buffer.from(String(actual));
+  const expectedBuffer = Buffer.from(String(expected));
+  if (actualBuffer.length !== expectedBuffer.length) return false;
+  return crypto.timingSafeEqual(actualBuffer, expectedBuffer);
+}
+
+function hasValidAdminToken(req, token) {
+  if (!token) return true;
+  const authHeader = req.headers.authorization || '';
+  const prefix = 'Bearer ';
+  if (!authHeader.startsWith(prefix)) return false;
+  return timingSafeMatch(authHeader.slice(prefix.length).trim(), token);
+}
+
+function resolveManagedPath(filePath, label) {
+  const resolved = path.resolve(CURRENT_DIR, filePath);
+  if (!resolved.startsWith(CURRENT_DIR + path.sep)) {
+    throw Object.assign(new Error(`Invalid ${label} path`), { statusCode: 400 });
+  }
+  return resolved;
+}
+
+function getServiceFile(name) {
+  if (!validateName(name)) {
+    throw Object.assign(new Error('Invalid name'), { statusCode: 403 });
+  }
+  return path.join(SERVICES_DIR, `${name}.json`);
+}
+
 on('GET', '/', async (req, res) => {
   try {
     const content = await fs.readFile(ADMIN_HTML, 'utf8');
@@ -81,7 +128,7 @@ on('POST', '/api/services', async (req, res) => {
     return jsonResponse(res, 400, { error: 'Invalid JSON' });
   }
   const { name, config } = body;
-  if (!name || typeof config !== 'object') {
+  if (!name || typeof config !== 'object' || config === null) {
     return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
   }
   const file = path.join(SERVICES_DIR, name + '.json');
@@ -244,10 +291,26 @@ async function init() {
   catch { await fs.writeFile(CONFIG_FILE, JSON.stringify({}, null, 2)); }
 }
 
-async function startServer(port = 3001) {
+async function startServer(portOrOptions = 3001, maybeOptions) {
+  const options = normalizeStartOptions(portOrOptions, maybeOptions);
   await init();
   const server = http.createServer((req, res) => {
-    const u = new URL(req.url, `http://${req.headers.host}`);
+    let u;
+    try {
+      u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      return jsonResponse(res, 400, { error: 'Invalid request URL' });
+    }
+
+    if (u.pathname.startsWith('/api/') && options.token && !hasValidAdminToken(req, options.token)) {
+      res.writeHead(401, {
+        'Content-Type': 'application/json',
+        'WWW-Authenticate': 'Bearer realm="reverse-proxy-admin"',
+        'Cache-Control': 'no-store',
+      });
+      return res.end(JSON.stringify({ error: 'Unauthorized' }, null, 2));
+    }
+
     (async () => {
       for (const r of routes) {
         if (req.method === r.method) {
@@ -264,7 +327,10 @@ async function startServer(port = 3001) {
       res.end('Not found');
     })();
   });
-  return new Promise(resolve => server.listen(port, () => resolve(server)));
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.hostname, () => resolve(server));
+  });
 }
 
 function validateName(name) {
