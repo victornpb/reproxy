@@ -497,6 +497,7 @@ function connectionHandler(proxyConnection) {
 
           if (testCredentials(serviceOptions, decodedCredentials)) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED_WWW_AUTHENTICATE] Authorized via Authorization header`);
+            setHeader(headers, "Authorization");
             return true;
           }
           if (shouldSendFailResp) {
@@ -519,6 +520,7 @@ function connectionHandler(proxyConnection) {
           
           if (testCredentials(serviceOptions, header)) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED_HEADER] Authorized via custom header ${serviceOptions.customAuthHeader}`);
+            setHeader(headers, serviceOptions.customAuthHeader);
             return true;
           }
           if (shouldSendFailResp) {
