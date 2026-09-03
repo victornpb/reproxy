@@ -36,16 +36,21 @@ function parseBody(req, limit = DEFAULT_BODY_LIMIT) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
+    let rejected = false;
     req.on('data', chunk => {
       size += chunk.length;
       if (size > limit) {
-        reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
-        req.destroy();
+        if (!rejected) {
+          rejected = true;
+          reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
+        }
         return;
       }
+      if (rejected) return;
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (rejected) return;
       const body = Buffer.concat(chunks).toString('utf8');
       if (!body) return resolve({});
       try {
