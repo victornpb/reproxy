@@ -175,14 +175,15 @@ function stringifyCookies(cookies) {
  * @returns {object} Merged objects
  */
 function objectDefaults(obj, def) {
-  if (typeof obj !== "object" || obj === null) return def;
-  return (function checkEntries(object = obj, defaultObj = def) {
-    Object.entries(defaultObj).forEach(([key, value]) => {
-      if (object[key] === undefined) object[key] = value;
-      else if (typeof value === "object" && value !== null && typeof object[key] === "object" && object[key] !== null) checkEntries(object[key], value);
-    });
-    return object;
-  })();
+  const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!isRecord(obj)) return isRecord(def) ? { ...def } : def;
+  const result = { ...obj };
+  if (!isRecord(def)) return result;
+  Object.entries(def).forEach(([key, value]) => {
+    if (result[key] === undefined) result[key] = value;
+    else if (isRecord(value) && isRecord(result[key])) result[key] = objectDefaults(result[key], value);
+  });
+  return result;
 }
 
 class FileWatcher {
