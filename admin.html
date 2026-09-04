@@ -580,7 +580,7 @@
                   <h3>Proxied service</h3>
                 </legend>
                 <label>
-                  Name:<input type="text" v-model="currService.name" placeholder="Service name" pattern="^[a-zA-Z0-9-_]+$" required title="Only letters, numbers, dashes and underscores are allowed" />
+                  Name:<input type="text" v-model="currService.name" :disabled="originalServiceName === '_defaults'" placeholder="Service name" pattern="^[a-zA-Z0-9-_]+$" required title="Only letters, numbers, dashes and underscores are allowed" />
                   <div class="detail">Services names prefixed with _ are considered drafts.</div>
                 </label>
   
@@ -715,6 +715,7 @@
 	          services: [],
           
           currService: { name: '', config: {} },
+          originalServiceName: '',
           whitelist: '',
           blacklist: '',
           
@@ -835,6 +836,7 @@
 	          this.services = await res.json();
 	        },
         async editService(name) {
+		  this.originalServiceName = name || '';
           if (!name) {
             this.currService = {
 	              name: '',
@@ -864,15 +866,16 @@
 		  if (!this.advancedService && this.currService.name !== '_defaults') {
 			this.currService.config.proxyHostnames = this.hostnames.trim().split('\n').map(s => s.trim());
 		  }
-	          const exists = this.services.some(s => s.name === this.currService.name);
-	          const url = exists ? `/api/services/${this.currService.name}` : '/api/services';
+	          const exists = Boolean(this.originalServiceName);
+	          const url = exists ? `/api/services/${this.originalServiceName}` : '/api/services';
 	          const method = exists ? 'PUT' : 'POST';
 	          const res = await this.apiFetch(url, {
 	            method,
 	            headers: { 'Content-Type': 'application/json' },
-	            body: JSON.stringify(exists ? this.currService.config : this.currService)
+	            body: JSON.stringify(this.currService)
           });
           if (!res) return;
+		  this.originalServiceName = this.currService.name;
           this.view = 'services';
           this.loadServices();
         },
@@ -880,8 +883,8 @@
 	          //confirmation
 	          const confirmDelete = confirm(`Delete the service "${this.currService.name}"?`);
 	          if (!confirmDelete) return;
-	          if (this.currService.name) {
-	            const res = await this.apiFetch(`/api/services/${this.currService.name}`, { method: 'DELETE' });
+	          if (this.originalServiceName) {
+	            const res = await this.apiFetch(`/api/services/${this.originalServiceName}`, { method: 'DELETE' });
 	            if (!res) return;
 	          }
 	          this.view = 'services';

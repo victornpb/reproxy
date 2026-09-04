@@ -194,7 +194,7 @@ on('GET', '/api/services/:name', async (req, res, p) => {
 });
 
 on('PUT', '/api/services/:name', async (req, res, p) => {
-  let file;
+	let file;
   try {
     file = getServiceFile(p.name);
   } catch (error) {
@@ -205,14 +205,43 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
   } catch {
     return jsonResponse(res, 404, { error: 'Not found' });
   }
-  let cfg;
-  try {
-    cfg = await parseBody(req);
-  } catch (error) {
-    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
-  }
-  await fs.writeFile(file, JSON.stringify(cfg, null, 2));
-  jsonResponse(res, 200, { name: p.name, config: cfg });
+	let body;
+	try {
+		body = await parseBody(req);
+	} catch (error) {
+		return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
+	}
+	const name = body.name;
+	const cfg = body.config;
+	if (!name || typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+		return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
+	}
+	if (p.name === '_defaults' && name !== p.name) {
+		return jsonResponse(res, 403, { error: 'Service defaults cannot be renamed' });
+	}
+	let destination;
+	try {
+		destination = getServiceFile(name);
+	} catch (error) {
+		return jsonResponse(res, error.statusCode || 400, { error: error.message });
+	}
+	if (destination !== file) {
+		try {
+			await fs.access(destination);
+			return jsonResponse(res, 409, { error: 'A service with that name already exists' });
+		} catch (error) {
+			if (error.code !== 'ENOENT') {
+				return jsonResponse(res, 500, { error: 'Could not check service name' });
+			}
+		}
+	}
+	try {
+		await fs.writeFile(file, JSON.stringify(cfg, null, 2));
+		if (destination !== file) await fs.rename(file, destination);
+		jsonResponse(res, 200, { name, config: cfg });
+	} catch {
+		jsonResponse(res, 500, { error: 'Could not update service' });
+	}
 });
 
 on('DELETE', '/api/services/:name', async (req, res, p) => {
