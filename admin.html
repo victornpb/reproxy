@@ -691,7 +691,7 @@
           </template>
           <footer>
             <button @click="toggleAdvancedService">{{ advancedService?'Form Mode':'JSON Mode' }}</button>
-            <button class="btn-danger" @click="deleteService">Delete</button>
+            <button v-if="currService.name !== '_defaults'" class="btn-danger" @click="deleteService">Delete</button>
             <button type="button" @click="duplicateService">Duplicate</button>
             <button class="btn-primary" @click="saveService">Save</button>
           </footer>

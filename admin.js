@@ -216,7 +216,10 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
 });
 
 on('DELETE', '/api/services/:name', async (req, res, p) => {
-  let file;
+	if (p.name === '_defaults') {
+		return jsonResponse(res, 403, { error: 'Service defaults cannot be deleted' });
+	}
+	let file;
   try {
     file = getServiceFile(p.name);
   } catch (error) {
