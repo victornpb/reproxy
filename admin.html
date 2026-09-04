@@ -549,17 +549,17 @@
         </template>
 
         <!-- Whitelist -->
-        <form v-if="view==='whitelist'">
+        <form v-if="view==='whitelist'" @submit.prevent="saveWhitelist">
           <h2>Whitelist</h2>
           <label>Content:<textarea rows="32" v-model="whitelist"></textarea></label>
-          <div id="actions"><button class="btn-primary" @click="saveWhitelist()">Save</button></div>
+          <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
         </form>
 
         <!-- Blacklist -->
-        <form v-if="view==='blacklist'">
+        <form v-if="view==='blacklist'" @submit.prevent="saveBlacklist">
           <h2>Blacklist</h2>
           <label>Content:<textarea rows="32" v-model="blacklist"></textarea></label>
-          <div id="actions"><button class="btn-primary" @click="saveBlacklist()">Save</button></div>
+          <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
         </form>
 
         <!-- Service -->
