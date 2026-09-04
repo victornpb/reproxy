@@ -355,9 +355,11 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       if (!hasValidAdminOrigin(req)) {
         return jsonResponse(res, 403, { error: 'Cross-origin request denied' });
       }
-      const contentType = (req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
-      if (contentType !== 'application/json') {
-        return jsonResponse(res, 415, { error: 'Content-Type must be application/json' });
+      if (['POST', 'PUT'].includes(req.method)) {
+        const contentType = (req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+        if (contentType !== 'application/json') {
+          return jsonResponse(res, 415, { error: 'Content-Type must be application/json' });
+        }
       }
     }
 
