@@ -522,7 +522,7 @@
               </fieldset>
               
               <h4>Additional Proxy Server Options</h4>
-              <textarea rows="5" :value="JSON.stringify(config.additionalProxyServerOptions, null, 2)" @input="config.additionalProxyServerOptions = JSON.parse($event.target.value)" style="width:100%; font-family:monospace;"></textarea>
+              <textarea rows="5" v-model="proxyOptionsJson" style="width:100%; font-family:monospace;"></textarea>
 
               <details>
                 <summary>Log Level</summary>
@@ -722,6 +722,7 @@
           advancedConfig: false,
           advancedService: false,
           configJson: '',
+          proxyOptionsJson: '{}',
           serviceJson: '',
           errorMessage: ''
         };
@@ -771,6 +772,7 @@
 	          const d = await res.json();
 	          this.config = d;
 	          this.configJson = JSON.stringify(d, null, 2);
+	          this.proxyOptionsJson = JSON.stringify(d.additionalProxyServerOptions || {}, null, 2);
         },
         async editConfig() {
           this.loadConfig();
@@ -779,8 +781,24 @@
         },
 	        async saveConfig() {
 	          let body;
-	          if (this.advancedConfig) body = JSON.parse(this.configJson);
-	          else body = { ...this.config };
+	          if (this.advancedConfig) {
+	            try {
+	              body = JSON.parse(this.configJson);
+	            } catch {
+	              this.errorMessage = 'Global configuration must be valid JSON';
+	              return;
+	            }
+	          } else {
+	            try {
+	              body = {
+	                ...this.config,
+	                additionalProxyServerOptions: JSON.parse(this.proxyOptionsJson)
+	              };
+	            } catch {
+	              this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
+	              return;
+	            }
+	          }
 	          const res = await this.apiFetch('/api/config', {
 	            method: 'PUT',
 	            headers: { 'Content-Type': 'application/json' },
@@ -791,12 +809,24 @@
           this.loadServices();
         },
         toggleAdvancedConfig() {
-          this.advancedConfig = !this.advancedConfig;
-          if (!this.advancedConfig) {
-            try {
-              this.config = JSON.parse(this.configJson);
-            } catch { }
-          } else this.configJson = JSON.stringify(this.config, null, 2);
+		  this.errorMessage = '';
+		  if (this.advancedConfig) {
+			try {
+			  this.config = JSON.parse(this.configJson);
+			  this.proxyOptionsJson = JSON.stringify(this.config.additionalProxyServerOptions || {}, null, 2);
+			  this.advancedConfig = false;
+			} catch {
+			  this.errorMessage = 'Global configuration must be valid JSON';
+			}
+			return;
+		  }
+		  try {
+			this.config.additionalProxyServerOptions = JSON.parse(this.proxyOptionsJson);
+			this.configJson = JSON.stringify(this.config, null, 2);
+			this.advancedConfig = true;
+		  } catch {
+			this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
+		  }
         },
         
 	        async editWhitelist() {
