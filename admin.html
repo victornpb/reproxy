@@ -861,7 +861,7 @@
         },
         async saveService() {
           if (this.advancedService) this.currService = JSON.parse(this.serviceJson);
-		  if (this.currService.name !== '_defaults') {
+		  if (!this.advancedService && this.currService.name !== '_defaults') {
 			this.currService.config.proxyHostnames = this.hostnames.trim().split('\n').map(s => s.trim());
 		  }
 	          const exists = this.services.some(s => s.name === this.currService.name);
