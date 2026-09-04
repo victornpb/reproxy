@@ -30,6 +30,8 @@
       --buttonPrimHoverBgColor: hsl(240, 58%, 49%);
       --buttonDangerBgColor: hsl(0, 79%, 61%);
       --buttonDangerHoverBgColor: hsl(0, 58%, 49%);
+	  --errorBgColor: hsl(0, 35%, 25%);
+	  --errorBorderColor: hsl(0, 55%, 55%);
 
       --buttonTextColor: #eee;
       --borderRadius: 0.25rem;
@@ -191,6 +193,14 @@
     form {
       max-width: 800px;
     }
+
+	.error-message {
+		margin-bottom: var(--gap);
+		padding: 0.75rem;
+		background: var(--errorBgColor);
+		border: 1px solid var(--errorBorderColor);
+		border-radius: var(--borderRadius);
+	}
 
     form h2 {
       margin-top: 0;
@@ -452,6 +462,7 @@
         <button id="new-service" @click="editService(null)">New Service</button>
       </aside>
       <main class="main">
+		<div v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</div>
         <!-- Config -->
         <template v-if="view==='config'">
 
@@ -710,7 +721,8 @@
           advancedConfig: false,
           advancedService: false,
           configJson: '',
-          serviceJson: ''
+          serviceJson: '',
+          errorMessage: ''
         };
       },
       mounted() {
@@ -719,18 +731,29 @@
       },
 	      methods: {
 	        async apiFetch(url, options = {}, allowRetry = true) {
-	          const headers = new Headers(options.headers || {});
-	          if (this.adminToken) headers.set('Authorization', `Bearer ${this.adminToken}`);
-	          const response = await fetch(url, { ...options, headers });
-	          if (response.status === 401 && allowRetry) {
-	            const token = window.prompt('Admin token required');
-	            if (token) {
-	              this.adminToken = token.trim();
-	              this.rememberAdminToken();
-	              return this.apiFetch(url, options, false);
+	          this.errorMessage = '';
+	          try {
+	            const headers = new Headers(options.headers || {});
+	            if (this.adminToken) headers.set('Authorization', `Bearer ${this.adminToken}`);
+	            const response = await fetch(url, { ...options, headers });
+	            if (response.status === 401 && allowRetry) {
+	              const token = window.prompt('Admin token required');
+	              if (token) {
+	                this.adminToken = token.trim();
+	                this.rememberAdminToken();
+	                return this.apiFetch(url, options, false);
+	              }
 	            }
+	            if (!response.ok) {
+	              const body = await response.json().catch(() => ({}));
+	              this.errorMessage = body.error || `Request failed with status ${response.status}`;
+	              return null;
+	            }
+	            return response;
+	          } catch (error) {
+	            this.errorMessage = error.message || 'Request failed';
+	            return null;
 	          }
-	          return response;
 	        },
 	        rememberAdminToken() {
 	          if (this.adminToken) sessionStorage.setItem('reverseProxyAdminToken', this.adminToken);
@@ -743,6 +766,7 @@
 
 	        async loadConfig() {
 	          const res = await this.apiFetch('/api/config');
+	          if (!res) return;
 	          const d = await res.json();
 	          this.config = d;
 	          this.configJson = JSON.stringify(d, null, 2);
@@ -756,11 +780,12 @@
 	          let body;
 	          if (this.advancedConfig) body = JSON.parse(this.configJson);
 	          else body = { ...this.config };
-	          await this.apiFetch('/api/config', {
+	          const res = await this.apiFetch('/api/config', {
 	            method: 'PUT',
 	            headers: { 'Content-Type': 'application/json' },
 	            body: JSON.stringify(body)
           });
+          if (!res) return;
           this.view = 'services';
           this.loadServices();
         },
@@ -776,34 +801,37 @@
 	        async editWhitelist() {
 	          this.view = 'whitelist';
 	          const res = await this.apiFetch(`/api/whitelist`);
+	          if (!res) return;
 	          const d = await res.json();
 	          this.whitelist = d.content;
 	        },
 	        async editBlacklist() {
 	          this.view = 'blacklist';
 	          const res = await this.apiFetch(`/api/blacklist`);
+	          if (!res) return;
 	          const d = await res.json();
 	          this.blacklist = d.content;
 	        },
 	        async saveWhitelist() {
-	          await this.apiFetch('/api/whitelist', {
+	          const res = await this.apiFetch('/api/whitelist', {
 	            method: 'PUT',
 	            headers: { 'Content-Type': 'application/json' },
 	            body: JSON.stringify({ content: this.whitelist })
           });
-          this.editWhitelist();
+          if (res) this.editWhitelist();
         },
 	        async saveBlacklist() {
-	          await this.apiFetch('/api/blacklist', {
+	          const res = await this.apiFetch('/api/blacklist', {
 	            method: 'PUT',
 	            headers: { 'Content-Type': 'application/json' },
 	            body: JSON.stringify({ content: this.blacklist })
           });
-          this.editBlacklist();
+          if (res) this.editBlacklist();
         },
 
 	        async loadServices() {
 	          const res = await this.apiFetch('/api/services');
+	          if (!res) return;
 	          this.services = await res.json();
 	        },
         async editService(name) {
@@ -837,11 +865,12 @@
 	          const exists = this.services.some(s => s.name === this.currService.name);
 	          const url = exists ? `/api/services/${this.currService.name}` : '/api/services';
 	          const method = exists ? 'PUT' : 'POST';
-	          await this.apiFetch(url, {
+	          const res = await this.apiFetch(url, {
 	            method,
 	            headers: { 'Content-Type': 'application/json' },
 	            body: JSON.stringify(exists ? this.currService.config : this.currService)
           });
+          if (!res) return;
           this.view = 'services';
           this.loadServices();
         },
@@ -849,19 +878,22 @@
 	          //confirmation
 	          const confirmDelete = confirm(`Delete the service "${this.currService.name}"?`);
 	          if (!confirmDelete) return;
-	          if (this.currService.name) await this.apiFetch(`/api/services/${this.currService.name}`, { method: 'DELETE' });
+	          if (this.currService.name) {
+	            const res = await this.apiFetch(`/api/services/${this.currService.name}`, { method: 'DELETE' });
+	            if (!res) return;
+	          }
 	          this.view = 'services';
 	          this.loadServices();
 	        },
         async duplicateService() {
 	          const copy = JSON.parse(JSON.stringify(this.currService));
 	          copy.name = `_${copy.name}_copy`;
-	          await this.apiFetch('/api/services', {
+	          const res = await this.apiFetch('/api/services', {
 	            method: 'POST',
 	            headers: { 'Content-Type': 'application/json' },
 	            body: JSON.stringify(copy)
           });
-          this.loadServices();
+          if (res) this.loadServices();
         },
         toggleAdvancedService() {
           this.advancedService = !this.advancedService;
