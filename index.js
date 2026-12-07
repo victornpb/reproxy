@@ -206,11 +206,23 @@ function main() {
     startProxy();
     // Start admin server
     if (proxyConfig.adminPort) {
-      adminServer.startServer({
-        port: proxyConfig.adminPort,
-        hostname: proxyConfig.adminHostname,
-        token: proxyConfig.adminToken,
-        origin: proxyConfig.adminOrigin,
+      adminServer.ensureAdminToken(proxyConfig.adminToken).then(({ token, generated, persisted }) => {
+        if (generated) {
+          proxyConfig.adminToken = token;
+          console.log(
+            timestamp(),
+            persisted
+              ? "[ADMIN_SERVER] No adminToken configured; generated a 256-bit token and saved it to config.json."
+              : "[ADMIN_SERVER] No adminToken configured; generated a temporary 256-bit token for this session (could not save to config.json)."
+          );
+          console.log(timestamp(), "[ADMIN_SERVER] Admin token:", token);
+        }
+        return adminServer.startServer({
+          port: proxyConfig.adminPort,
+          hostname: proxyConfig.adminHostname,
+          token,
+          origin: proxyConfig.adminOrigin,
+        });
       }).then(server => {
         adminServerInstance = server;
         LOG.PROXY_INFO && console.log(timestamp(), "[ADMIN_SERVER] Listening on", server.address());

@@ -110,8 +110,10 @@ function normalizeStartOptions(portOrOptions, maybeOptions) {
   const input = typeof portOrOptions === 'object' && portOrOptions !== null
     ? portOrOptions
     : { ...maybeOptions, port: portOrOptions };
-  const port = input.port ?? 3001;
-  const hostname = input.hostname === 'localhost' ? '127.0.0.1' : input.hostname ?? '127.0.0.1';
+  const rawPort = input.port ?? 3001;
+  const port = typeof rawPort === 'string' && /^\d+$/.test(rawPort.trim()) ? Number(rawPort.trim()) : rawPort;
+  const rawHost = typeof input.hostname === 'string' ? input.hostname.trim() : input.hostname;
+  const hostname = !rawHost || rawHost === 'localhost' ? '127.0.0.1' : rawHost;
   if (!['127.0.0.1', '::1'].includes(hostname)) throw new Error('Admin must bind to a loopback address');
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid admin port');
   if (typeof input.token !== 'string' || input.token.length < 32 || input.token.length > 256 ||
@@ -124,6 +126,26 @@ function normalizeStartOptions(portOrOptions, maybeOptions) {
     throw new Error('Admin external origin must be an HTTPS origin');
   }
   return { port, hostname, token: input.token, externalOrigin };
+}
+
+async function ensureAdminToken(configuredToken) {
+  if (configuredToken !== undefined && configuredToken !== null && configuredToken !== '') {
+    return { token: configuredToken, generated: false, persisted: false };
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  let persisted = false;
+  try {
+    const configFile = getConfigFile();
+    const cfg = JSON.parse(await readManagedFile(configFile));
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
+      cfg.adminToken = token;
+      await writeManagedFile(configFile, JSON.stringify(cfg, null, 2));
+      persisted = true;
+    }
+  } catch {
+    persisted = false;
+  }
+  return { token, generated: true, persisted };
 }
 
 function timingSafeMatch(actual = '', expected = '') {
@@ -553,4 +575,4 @@ function validateName(name) {
   return false;
 }
 
-module.exports = { startServer };
+module.exports = { startServer, ensureAdminToken };

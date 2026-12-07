@@ -420,3 +420,55 @@ test('global policy fails closed at startup and reloads atomically', { timeout: 
   fs.writeFileSync(path.join(dir, 'second.conf'), '127.0.0.1\n');
   await waitForReply(allowed);
 });
+
+test('existing installation without adminToken auto-generates and enforces a secure token', { timeout: 10_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-legacy-admin-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'services'));
+  fs.writeFileSync(path.join(dir, 'services', '_defaults.json'), '{}');
+
+  const proxyPort = await getFreePort();
+  const adminPort = await getFreePort();
+  const configFile = path.join(dir, 'config.json');
+  fs.writeFileSync(configFile, JSON.stringify({
+    port: proxyPort,
+    hostname: '127.0.0.1',
+    adminPort: String(adminPort),
+    adminHostname: '',
+    logLevel: 0,
+  }, null, 2));
+
+  const child = spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = once(child, 'exit');
+  let stdout = '';
+  child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await exited;
+  });
+
+  const adminUrl = `http://127.0.0.1:${adminPort}`;
+  const deadline = Date.now() + 5000;
+  let unauthRes;
+  do {
+    try {
+      unauthRes = await fetch(`${adminUrl}/api/services`);
+      break;
+    } catch {
+      await delay(50);
+    }
+  } while (Date.now() < deadline);
+
+  assert.ok(unauthRes, 'Admin server should start automatically on legacy config');
+  assert.equal(unauthRes.status, 401);
+
+  const updatedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  assert.equal(typeof updatedConfig.adminToken, 'string');
+  assert.ok(updatedConfig.adminToken.length >= 32);
+  assert.match(stdout, new RegExp(updatedConfig.adminToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  const authRes = await fetch(`${adminUrl}/api/services`, {
+    headers: { Authorization: `Bearer ${updatedConfig.adminToken}` },
+  });
+  assert.equal(authRes.status, 200);
+});

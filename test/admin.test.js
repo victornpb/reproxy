@@ -4,7 +4,39 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { startServer } = require('../admin');
+const { startServer, ensureAdminToken } = require('../admin');
+
+test('legacy admin config compatibility keeps token requirement intact', async (t) => {
+  const prevCwd = process.cwd();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-admin-legacy-'));
+  fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+    port: 8080,
+    adminPort: '3001',
+    adminHostname: '',
+  }, null, 2));
+  process.chdir(tmpDir);
+  t.after(() => {
+    process.chdir(prevCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const provisioned = await ensureAdminToken(null);
+  assert.equal(provisioned.generated, true);
+  assert.equal(provisioned.persisted, true);
+  assert.ok(provisioned.token.length >= 32);
+
+  const saved = JSON.parse(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf8'));
+  assert.equal(saved.adminToken, provisioned.token);
+
+  // Re-running with the persisted token does not overwrite or regenerate
+  const reused = await ensureAdminToken(saved.adminToken);
+  assert.equal(reused.generated, false);
+  assert.equal(reused.token, provisioned.token);
+
+  // String port and empty hostname from older configs work when paired with a valid token
+  const server = await startServer({ port: '0', hostname: '', token: provisioned.token });
+  await new Promise(resolve => server.close(resolve));
+});
 
 test('admin API security, validation, and CRUD workflows', async (t) => {
   const prevCwd = process.cwd();

@@ -488,10 +488,10 @@
                 <label class="row">Enabled <input type="checkbox" class="vt-toggle" :checked="Boolean(config.adminPort)" @change="config.adminPort = $event.target.checked ? (config.adminPort || 3001) : null"></label>
                 <label>Admin Port: <input type="number" min="1" max="65535" v-model.number="config.adminPort"></label>
 	                <label>Admin Hostname: <input type="text" v-model="config.adminHostname" placeholder="127.0.0.1"></label>
-	                <label>Admin Token: <input type="password" v-model="config.adminToken" placeholder="Required when admin is enabled"></label>
+	                <label>Admin Token: <input type="password" v-model="config.adminToken" placeholder="32–256 chars (auto-generated on startup if unset)"></label>
 	                <small>
 	                  The port on which this admin interface will be available. Leaving this empty will disable this admin interface.<br>
-	                  The admin interface binds to <code>127.0.0.1</code> by default. If you expose it on any other host, set an admin token.<br>
+	                  The admin interface always binds to a loopback address (<code>127.0.0.1</code> or <code>::1</code>) and requires a 32–256 character bearer token. If unset in <code>config.json</code>, a secure random token is auto-generated on startup.<br>
 	                  If you turn this off, you can still manage the reverse proxy editing the config files.<br>
 	                  (Requires restart)
 	                </small>
