@@ -6,5 +6,9 @@
   },
   "scripts": {
     "test": "node --test"
+  },
+  "dependencies": {
+    "@vue/compiler-dom": "3.5.47",
+    "vue": "3.5.47"
   }
 }

@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { BlockList, isIP, SocketAddress } = require("net");
 
 // Strict RFC 9110 header name token and value (no control chars, no CR/LF, no whitespace before ':')
 const headersRegex = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):[ \t]*([^\x00-\x08\x0a-\x1f\x7f]*)$/; // Host: localhost
@@ -46,44 +47,57 @@ function parseTxtFile(fileContent) {
   return parsedLines;
 }
 
-/**
- * Matches IP
- * @param {string} ip IP to match
- * @param {object} matches Array of IP's or CIDR's to match with
- * @returns {string|boolean} IP/CIDR matched or false
- */
+function parseIpRule(rule) {
+  if (typeof rule !== "string") return null;
+  const parts = rule.split("/");
+  const [address, prefix] = parts;
+  const version = isIP(address);
+  if (!version || address.includes("%") || parts.length > 2) return null;
+  if (prefix !== undefined && (!/^(0|[1-9][0-9]*)$/.test(prefix) || Number(prefix) > (version === 4 ? 32 : 128))) return null;
+  return { address, prefix, family: version === 4 ? "ipv4" : "ipv6" };
+}
+
+function validateIpList(rules) {
+  if (!Array.isArray(rules) || rules.some(rule => !parseIpRule(rule))) {
+    throw new Error("IP list must contain only valid addresses or CIDR ranges");
+  }
+  return rules;
+}
+
+function normalizeIp(address) {
+  if (typeof address !== "string" || address.includes("%")) return null;
+  const version = isIP(address);
+  if (version === 4) return address;
+  if (version !== 6) return null;
+  // SocketAddress canonicalizes IPv6, including IPv4-mapped addresses.
+  const normalized = new SocketAddress({ address, family: "ipv6" }).address;
+  return normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
+}
+
+function addIpRule(list, rule) {
+  const { address, prefix, family } = rule;
+  if (prefix === undefined) list.addAddress(address, family);
+  else list.addSubnet(address, Number(prefix), family);
+}
+
+function createIpMatcher(rules) {
+  const list = new BlockList();
+  for (const rule of validateIpList(rules)) addIpRule(list, parseIpRule(rule));
+  return ip => list.check(ip, isIP(ip) === 4 ? "ipv4" : "ipv6");
+}
+
 function ipMatch(ip, matches) {
-  let matched = false;
-  matches.forEach(match => {
-    if (matched) return;
-    const [subnet, bits] = match.split("/");
-    if (bits !== undefined) {
-      const bitCount = Number(bits);
-      const subnetOctets = subnet.split(".");
-      const ipOctets = ip.split(".");
-      if (
-        !Number.isInteger(bitCount) ||
-        bitCount < 0 ||
-        bitCount > 32 ||
-        subnetOctets.length !== 4 ||
-        ipOctets.length !== 4
-      ) return;
-      const toBinary = octets => octets.map(octet => {
-        const n = Number(octet);
-        if (!Number.isInteger(n) || n < 0 || n > 255) return null;
-        return n.toString(2).padStart(8, "0");
-      });
-      const subnetParts = toBinary(subnetOctets);
-      const ipParts = toBinary(ipOctets);
-      if (subnetParts.includes(null) || ipParts.includes(null)) return;
-      const maskedSubnet = subnetParts.join("").substring(0, bitCount);
-      const maskedIp = ipParts.join("").substring(0, bitCount);
-      if (maskedSubnet === maskedIp) matched = match;
-    } else {
-      if (ip === match) matched = match;
-    }
-  });
-  return matched;
+  const version = isIP(ip);
+  if (!version) return false;
+  const family = version === 4 ? "ipv4" : "ipv6";
+  for (const rule of matches) {
+    const parsed = parseIpRule(rule);
+    if (!parsed) continue;
+    const list = new BlockList();
+    addIpRule(list, parsed);
+    if (list.check(ip, family)) return rule;
+  }
+  return false;
 }
 
 /**
@@ -117,35 +131,40 @@ function getHeaders(splitHeaders) {
  * @returns {object|null} - Returns the matching service or null if no match is found.
  */
 function findService(services, hostname) {
-  /**
-   * Helper function that attempts to match a service based on hostname and URI.
-   * It supports wildcard matching.
-   *
-   * @param {Map} services - A Map of services.
-   * @param {string} hostname - The request hostname.
-   * @returns {object|null} - Returns the matching service or null.
-   */
-  function _matchService(services, hostname) {
-    for (const service of services.values()) {
-      if (service && service.proxyHostnames) {
-        for (const pattern of service.proxyHostnames) {
-          if (!pattern || typeof pattern !== "string") continue;
-          // Convert wildcard pattern to regex (** matches across dots, * matches a single label).
-          const regexPattern = "^" + pattern
-            .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-            .replace(/\*\*/g, "\0DOUBLE_STAR\0")
-            .replace(/\*/g, "[^.]+")
-            .replace(/\0DOUBLE_STAR\0/g, ".*") + "$";
-          if (new RegExp(regexPattern, "i").test(hostname)) {
-            return service;
-          }
-        }
+  if (hostname.length > 253) return null;
+  const exact = new Set();
+  const wildcards = new Set();
+  const host = hostname.toLowerCase();
+  for (const service of services.values()) {
+    if (!Array.isArray(service?.proxyHostnames)) continue;
+    for (const pattern of service.proxyHostnames) {
+      if (typeof pattern !== "string" || !pattern || pattern.length > 253) continue;
+      if (!pattern.includes("*")) {
+        if (pattern.toLowerCase() === host) exact.add(service);
+        continue;
       }
+      if (matchHostnamePattern(pattern.toLowerCase(), host)) wildcards.add(service);
     }
-    return null;
   }
+  const matches = exact.size ? exact : wildcards;
+  return matches.size === 1 ? matches.values().next().value : null;
+}
 
-  return _matchService(services, hostname);
+function matchHostnamePattern(pattern, hostname) {
+  // Track which hostname prefixes match the pattern so far, without regex backtracking.
+  let previous = new Uint8Array(hostname.length + 1);
+  let next = new Uint8Array(previous.length);
+  previous[0] = 1;
+  for (const token of pattern.match(/\*\*|./gs)) {
+    next[0] = token === "**" ? previous[0] : 0;
+    for (let i = 1; i <= hostname.length; i++) {
+      if (token === "**") next[i] = previous[i] || next[i - 1];
+      else if (token === "*") next[i] = hostname[i - 1] !== "." && (previous[i - 1] || next[i - 1]);
+      else next[i] = previous[i - 1] && token === hostname[i - 1];
+    }
+    [previous, next] = [next, previous];
+  }
+  return previous[hostname.length] === 1;
 }
 
 /**
@@ -223,24 +242,24 @@ class FileWatcher {
    * @param {string} filepath File path to watch
    * @param {function} onChange Callback for when file is changed
    */
-  watch(filepath, onChange) {
-    const isJson = filepath.endsWith('.json');
+  watch(filepath, onChange, { immediate = true, interval = 5007, parseJson = filepath.endsWith(".json"), onError } = {}) {
     const handler = () => {
       try {
         let data = fs.readFileSync(filepath, "utf-8");
-        if (isJson) data = JSON.parse(data);
+        if (parseJson) data = JSON.parse(data);
         onChange(data, filepath);
       } catch (err) {
-        console.error(`Failed to read '${filepath}', error:`, err);
+        if (onError) onError(err);
+        else console.error(`Failed to read '${filepath}', error:`, err);
       }
     };
 
     if (!this.watchers.has(filepath)) {
       this.watchers.set(filepath, []);
     }
-    fs.watchFile(filepath, handler);
+    fs.watchFile(filepath, { interval }, handler);
     this.watchers.get(filepath).push(handler);
-    handler(); // call onChange on init
+    if (immediate) handler();
   }
   /** Stops watching a specific file */
   unwatch(filepath) {
@@ -456,7 +475,8 @@ function LogFlag(levels = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'VERBOSE']) {
       }
       this.levels.NONE = 0;
       this.levels.ALL = (bitmask - 1);
-      this.enableLevels(this.levels.ALL); // Default to all levels enabled
+      this.enableLevels(levelNames.filter(name => !name.endsWith("DEBUG"))
+        .reduce((mask, name) => mask | this.levels[name], 0));
       return this.levels;
     },
     /**
@@ -537,6 +557,9 @@ module.exports = {
   readJson,
   parseTxtFile,
   ipMatch,
+  validateIpList,
+  createIpMatcher,
+  normalizeIp,
   getHeaders,
   findService,
   formatString,

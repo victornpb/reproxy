@@ -13,6 +13,7 @@
     "customAuthHeader": "X-HTTP-Reverse-Proxy-Authorization",
     "authCookie": "HTTP-Reverse-Proxy-Authorization",
     "cookieMaxAge": 86400,
+    "secureCookies": false,
     "forceUri": null,
     "redirect": null,
     "modifiedHeaders": {
@@ -20,8 +21,7 @@
         "X-Forwarded-Proto": null,
         "CDN-Loop": null,
         "CF-Visitor": null,
-        "CF-RAY": null,
-        "Origin": null
+        "CF-RAY": null
     },
     "uriBypass": {
         "/robots.txt": {

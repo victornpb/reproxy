@@ -1,12 +1,15 @@
 const http = require('http');
 const crypto = require('crypto');
-const fs = require('fs').promises;
+const { promises: fs, constants } = require('fs');
+const { compile } = require('@vue/compiler-dom');
 const path = require('path');
 const { URL } = require('url');
+const { parseTxtFile, validateIpList } = require('./utils');
 
 const CLI_PATH = path.resolve(__dirname);
 
 const ADMIN_HTML = path.join(CLI_PATH, 'admin.html');
+const VUE_RUNTIME = require.resolve('vue/dist/vue.runtime.esm-browser.prod.js');
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
 const ADMIN_AUTH_MAX_FAILURES = 10;
 const ADMIN_AUTH_LOCKOUT_MS = 5 * 60 * 1000;
@@ -25,6 +28,9 @@ function recordAdminAuthFailure(ip, now = Date.now()) {
     for (const [k, v] of adminAuthFailures.entries()) {
       if (v.lockoutUntil <= now && now - v.windowStart > ADMIN_AUTH_LOCKOUT_MS) adminAuthFailures.delete(k);
     }
+  }
+  if (adminAuthFailures.size >= 10_000 && !adminAuthFailures.has(ip)) {
+    adminAuthFailures.delete(adminAuthFailures.keys().next().value);
   }
   let entry = adminAuthFailures.get(ip);
   if (!entry || now - entry.windowStart > ADMIN_AUTH_LOCKOUT_MS) {
@@ -101,19 +107,23 @@ function parseBody(req, limit = DEFAULT_BODY_LIMIT) {
 }
 
 function normalizeStartOptions(portOrOptions, maybeOptions) {
-  if (typeof portOrOptions === 'object' && portOrOptions !== null) {
-    return {
-      port: portOrOptions.port ?? 3001,
-      hostname: portOrOptions.hostname ?? '127.0.0.1',
-      token: portOrOptions.token ?? null,
-    };
+  const input = typeof portOrOptions === 'object' && portOrOptions !== null
+    ? portOrOptions
+    : { ...maybeOptions, port: portOrOptions };
+  const port = input.port ?? 3001;
+  const hostname = input.hostname === 'localhost' ? '127.0.0.1' : input.hostname ?? '127.0.0.1';
+  if (!['127.0.0.1', '::1'].includes(hostname)) throw new Error('Admin must bind to a loopback address');
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid admin port');
+  if (typeof input.token !== 'string' || input.token.length < 32 || input.token.length > 256 ||
+      !/^[A-Za-z0-9._~+/-]+=*$/.test(input.token) || input.token.trim() !== input.token) {
+    throw new Error('Admin requires a bearer token of 32 to 256 characters');
   }
-
-  return {
-    port: portOrOptions ?? 3001,
-    hostname: maybeOptions?.hostname ?? '127.0.0.1',
-    token: maybeOptions?.token ?? null,
-  };
+  const externalOrigin = input.origin ? new URL(input.origin) : null;
+  if (externalOrigin && (externalOrigin.protocol !== 'https:' || externalOrigin.username || externalOrigin.password ||
+      externalOrigin.pathname !== '/' || externalOrigin.search || externalOrigin.hash)) {
+    throw new Error('Admin external origin must be an HTTPS origin');
+  }
+  return { port, hostname, token: input.token, externalOrigin };
 }
 
 function timingSafeMatch(actual = '', expected = '') {
@@ -124,30 +134,83 @@ function timingSafeMatch(actual = '', expected = '') {
 }
 
 function hasValidAdminToken(req, token) {
-  if (!token) return true;
   const authHeader = req.headers.authorization || '';
   const prefix = 'Bearer ';
   if (!authHeader.startsWith(prefix)) return false;
   return timingSafeMatch(authHeader.slice(prefix.length).trim(), token);
 }
 
-function hasValidAdminOrigin(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    return new URL(origin).origin === `http://${req.headers.host}`;
-  } catch {
-    return false;
-  }
+function allowedAdminOrigin(host, address, externalOrigin) {
+  const localPort = address.port === 80 ? '' : `:${address.port}`;
+  const localHosts = address.family === 'IPv6' ? ['[::1]', 'localhost'] : ['127.0.0.1', 'localhost'];
+  if (localHosts.some(name => host === name + localPort)) return `http://${host}`;
+  if (externalOrigin && host === externalOrigin.host) return externalOrigin.origin;
+  return null;
 }
 
 function resolveManagedPath(filePath, label) {
   const currentDir = getCurrentDir();
+  if (typeof filePath !== 'string') throw Object.assign(new Error(`Invalid ${label} path`), { statusCode: 400 });
   const resolved = path.resolve(currentDir, filePath);
-  if (!resolved.startsWith(currentDir + path.sep)) {
+  const relative = path.relative(currentDir, resolved);
+  const extension = path.extname(relative).toLowerCase();
+  const listFile = ['.conf', '.txt'].includes(extension) ||
+    (extension === '.json' && relative.startsWith('access-lists' + path.sep));
+  if (!resolved.startsWith(currentDir + path.sep) || !listFile) {
     throw Object.assign(new Error(`Invalid ${label} path`), { statusCode: 400 });
   }
   return resolved;
+}
+
+async function checkManagedFile(file, allowMissing = false) {
+  const directory = path.dirname(file);
+  const root = getCurrentDir();
+  const expected = path.join(await fs.realpath(root), path.relative(root, directory));
+  if (await fs.realpath(directory) !== expected) {
+    throw Object.assign(new Error('Managed directories cannot contain symlinks'), { statusCode: 400 });
+  }
+  let stat;
+  try {
+    stat = await fs.lstat(file);
+  } catch (err) {
+    if (allowMissing && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (!stat.isFile() || stat.nlink !== 1) {
+    throw Object.assign(new Error('Managed files must be regular files with one link'), { statusCode: 400 });
+  }
+}
+
+async function readManagedFile(file) {
+  await checkManagedFile(file);
+  const handle = await fs.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0));
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid managed file');
+    return await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeManagedFile(file, content, { create = false, allowMissing = false } = {}) {
+  await checkManagedFile(file, create || allowMissing);
+  const temporary = path.join(path.dirname(file), `.config-${crypto.randomUUID()}.tmp`);
+  const handle = await fs.open(temporary, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(content, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    await checkManagedFile(file, create || allowMissing);
+    if (create) await fs.link(temporary, file);
+    else await fs.rename(temporary, file);
+  } finally {
+    await fs.unlink(temporary).catch(err => {
+      if (err.code !== 'ENOENT') console.error('Could not remove temporary configuration file:', err.message);
+    });
+  }
 }
 
 function getServiceFile(name) {
@@ -157,22 +220,24 @@ function getServiceFile(name) {
   return path.join(getServicesDir(), `${name}.json`);
 }
 
-on('GET', '/', async (req, res) => {
-  try {
-    const content = await fs.readFile(ADMIN_HTML, 'utf8');
-    res.writeHead(200, {
-      'Content-Type': 'text/html',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-      'Referrer-Policy': 'no-referrer',
-    });
-    res.end(content);
-  } catch {
-    res.writeHead(404, { 'Content-Type': 'text/plain' });
-    res.end('Not found');
-  }
-});
+async function loadAdminAssets() {
+  const html = await fs.readFile(ADMIN_HTML, 'utf8');
+  const template = /<!-- admin-template -->([\s\S]+?)<!-- \/admin-template -->/;
+  const script = /<script type="module">([\s\S]+?)<\/script>/;
+  const render = compile(html.match(template)[1].trim(), {
+    mode: 'module',
+    runtimeModuleName: '/assets/vue.js',
+  }).code;
+  return {
+    '/': {
+      type: 'text/html; charset=utf-8',
+      body: html.replace(template, '<div id="app"></div>')
+        .replace(script, '<script type="module" src="/assets/admin.js"></script>'),
+    },
+    '/assets/admin.js': { type: 'text/javascript; charset=utf-8', body: render + '\n' + html.match(script)[1] },
+    '/assets/vue.js': { type: 'text/javascript; charset=utf-8', body: await fs.readFile(VUE_RUNTIME) },
+  };
+}
 
 on('GET', '/api/services', async (req, res) => {
   try {
@@ -182,7 +247,7 @@ on('GET', '/api/services', async (req, res) => {
     for (const f of files) {
       if (f.endsWith('.json')) {
         try {
-          const text = await fs.readFile(path.join(servicesDir, f), 'utf8');
+          const text = await readManagedFile(path.join(servicesDir, f));
           const cfg = JSON.parse(text);
           out.push({ name: path.basename(f, '.json'), config: cfg });
         } catch (err) {
@@ -197,13 +262,7 @@ on('GET', '/api/services', async (req, res) => {
 });
 
 on('POST', '/api/services', async (req, res) => {
-  let body;
-  try {
-    body = await parseBody(req);
-  } catch (error) {
-    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
-  }
-  const { name, config } = body;
+  const { name, config } = req.body ?? {};
   if (!name || typeof config !== 'object' || config === null || Array.isArray(config)) {
     return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
   }
@@ -214,14 +273,11 @@ on('POST', '/api/services', async (req, res) => {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
   }
   try {
-    await fs.access(file);
-    return jsonResponse(res, 400, { error: 'Already exists' });
-  } catch {}
-  try {
-    await fs.writeFile(file, JSON.stringify(config, null, 2));
+    await writeManagedFile(file, JSON.stringify(config, null, 2), { create: true });
     jsonResponse(res, 201, { name, config });
-  } catch {
-    jsonResponse(res, 500, { error: 'Could not create service' });
+  } catch (err) {
+    if (err.code === 'EEXIST') return jsonResponse(res, 400, { error: 'Already exists' });
+    jsonResponse(res, err.statusCode || 500, { error: err.statusCode ? err.message : 'Could not create service' });
   }
 });
 
@@ -233,7 +289,7 @@ on('GET', '/api/services/:name', async (req, res, p) => {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
   }
   try {
-    const text = await fs.readFile(file, 'utf8');
+    const text = await readManagedFile(file);
     const cfg = JSON.parse(text);
     jsonResponse(res, 200, { name: p.name, config: cfg });
   } catch {
@@ -242,67 +298,63 @@ on('GET', '/api/services/:name', async (req, res, p) => {
 });
 
 on('PUT', '/api/services/:name', async (req, res, p) => {
-	let file;
+  let file;
   try {
     file = getServiceFile(p.name);
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
   }
   try {
-    await fs.access(file);
+    await checkManagedFile(file);
   } catch {
     return jsonResponse(res, 404, { error: 'Not found' });
   }
-	let body;
-	try {
-		body = await parseBody(req);
-	} catch (error) {
-		return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
-	}
-	const name = body.name;
-	const cfg = body.config;
-	if (!name || typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
-		return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
-	}
-	if (p.name === '_defaults' && name !== p.name) {
-		return jsonResponse(res, 403, { error: 'Service defaults cannot be renamed' });
-	}
-	let destination;
-	try {
-		destination = getServiceFile(name);
-	} catch (error) {
-		return jsonResponse(res, error.statusCode || 400, { error: error.message });
-	}
-	if (destination !== file) {
-		try {
-			await fs.access(destination);
-			return jsonResponse(res, 409, { error: 'A service with that name already exists' });
-		} catch (error) {
-			if (error.code !== 'ENOENT') {
-				return jsonResponse(res, 500, { error: 'Could not check service name' });
-			}
-		}
-	}
-	try {
-		await fs.writeFile(file, JSON.stringify(cfg, null, 2));
-		if (destination !== file) await fs.rename(file, destination);
-		jsonResponse(res, 200, { name, config: cfg });
-	} catch {
-		jsonResponse(res, 500, { error: 'Could not update service' });
-	}
+  const { name, config: cfg } = req.body ?? {};
+  if (!name || typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+    return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
+  }
+  if (p.name.toLowerCase() === '_defaults' && name !== p.name) {
+    return jsonResponse(res, 403, { error: 'Service defaults cannot be renamed' });
+  }
+  let destination;
+  try {
+    destination = getServiceFile(name);
+  } catch (error) {
+    return jsonResponse(res, error.statusCode || 400, { error: error.message });
+  }
+  try {
+    const content = JSON.stringify(cfg, null, 2);
+    if (destination === file) {
+      await writeManagedFile(file, content);
+    } else {
+      await checkManagedFile(file);
+      await writeManagedFile(destination, content, { create: true });
+      try {
+        await fs.unlink(file);
+      } catch (error) {
+        await fs.unlink(destination);
+        throw error;
+      }
+    }
+    jsonResponse(res, 200, { name, config: cfg });
+  } catch (error) {
+    if (error.code === 'EEXIST') return jsonResponse(res, 409, { error: 'A service with that name already exists' });
+    jsonResponse(res, error.statusCode || 500, { error: error.statusCode ? error.message : 'Could not update service' });
+  }
 });
 
 on('DELETE', '/api/services/:name', async (req, res, p) => {
-	if (p.name === '_defaults') {
-		return jsonResponse(res, 403, { error: 'Service defaults cannot be deleted' });
-	}
-	let file;
+  if (p.name.toLowerCase() === '_defaults') {
+    return jsonResponse(res, 403, { error: 'Service defaults cannot be deleted' });
+  }
+  let file;
   try {
     file = getServiceFile(p.name);
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
   }
   try {
+    await checkManagedFile(file);
     await fs.unlink(file);
     res.writeHead(204);
     res.end();
@@ -313,7 +365,7 @@ on('DELETE', '/api/services/:name', async (req, res, p) => {
 
 on('GET', '/api/config', async (req, res) => {
   try {
-    const text = await fs.readFile(getConfigFile(), 'utf8');
+    const text = await readManagedFile(getConfigFile());
     const cfg = JSON.parse(text);
     jsonResponse(res, 200, cfg);
   } catch {
@@ -322,13 +374,16 @@ on('GET', '/api/config', async (req, res) => {
 });
 
 on('PUT', '/api/config', async (req, res) => {
-  let cfg;
+  const cfg = req.body;
   try {
-    cfg = await parseBody(req);
     if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
       throw Object.assign(new Error('Config must be a JSON object'), { statusCode: 400 });
     }
-    // validate whitelist and blacklist paths stay inside the working directory
+    validateIpList(cfg.trustedProxyIps ?? []);
+    if (cfg.adminPort) normalizeStartOptions({
+      port: cfg.adminPort, hostname: cfg.adminHostname, token: cfg.adminToken, origin: cfg.adminOrigin,
+    });
+    // Validate managed access list paths before publishing configuration.
     if (cfg.whitelist) {
       resolveManagedPath(cfg.whitelist, 'whitelist');
     }
@@ -339,133 +394,106 @@ on('PUT', '/api/config', async (req, res) => {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   try {
-    await fs.writeFile(getConfigFile(), JSON.stringify(cfg, null, 2));
+    await writeManagedFile(getConfigFile(), JSON.stringify(cfg, null, 2));
     jsonResponse(res, 200, cfg);
   } catch {
     jsonResponse(res, 500, { error: 'Could not write config' });
   }
 });
 
-// whitelist endpoints
-on('GET', '/api/whitelist', async (req, res) => {
-  try {
-    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
-    const cfg = JSON.parse(cfgText);
-    if (!cfg.whitelist) throw Object.assign(new Error('No whitelist path configured'), { statusCode: 400 });
-    const content = await fs.readFile(resolveManagedPath(cfg.whitelist, 'whitelist'), 'utf8');
-    jsonResponse(res, 200, { path: cfg.whitelist, content });
-  } catch (e) {
-    jsonResponse(res, e.statusCode || 500, { error: e.message });
+for (const list of ['whitelist', 'blacklist']) {
+  async function readListPath() {
+    const cfg = JSON.parse(await readManagedFile(getConfigFile()));
+    if (!cfg[list]) throw Object.assign(new Error(`No ${list} path configured`), { statusCode: 400 });
+    return { name: cfg[list], file: resolveManagedPath(cfg[list], list) };
   }
-});
 
-on('PUT', '/api/whitelist', async (req, res) => {
-  let body;
-  try {
-    body = await parseBody(req);
-  } catch (error) {
-    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
-  }
-  if (typeof body.content !== 'string') {
-    return jsonResponse(res, 400, { error: 'Whitelist content must be a string' });
-  }
-  try {
-    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
-    const cfg = JSON.parse(cfgText);
-    if (!cfg.whitelist) throw Object.assign(new Error('No whitelist path configured'), { statusCode: 400 });
-    await fs.writeFile(resolveManagedPath(cfg.whitelist, 'whitelist'), body.content, 'utf8');
-    jsonResponse(res, 200, { path: cfg.whitelist, content: body.content });
-  } catch (e) {
-    jsonResponse(res, e.statusCode || 500, { error: e.message });
-  }
-});
+  on('GET', `/api/${list}`, async (req, res) => {
+    try {
+      const { name, file } = await readListPath();
+      jsonResponse(res, 200, { path: name, content: await readManagedFile(file) });
+    } catch (err) {
+      jsonResponse(res, err.statusCode || 500, { error: err.message });
+    }
+  });
 
-// blacklist endpoints
-on('GET', '/api/blacklist', async (req, res) => {
-  try {
-    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
-    const cfg = JSON.parse(cfgText);
-    if (!cfg.blacklist) throw Object.assign(new Error('No blacklist path configured'), { statusCode: 400 });
-    const content = await fs.readFile(resolveManagedPath(cfg.blacklist, 'blacklist'), 'utf8');
-    jsonResponse(res, 200, { path: cfg.blacklist, content });
-  } catch (e) {
-    jsonResponse(res, e.statusCode || 500, { error: e.message });
-  }
-});
-
-on('PUT', '/api/blacklist', async (req, res) => {
-  let body;
-  try {
-    body = await parseBody(req);
-  } catch (error) {
-    return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
-  }
-  if (typeof body.content !== 'string') {
-    return jsonResponse(res, 400, { error: 'Blacklist content must be a string' });
-  }
-  try {
-    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
-    const cfg = JSON.parse(cfgText);
-    if (!cfg.blacklist) throw Object.assign(new Error('No blacklist path configured'), { statusCode: 400 });
-    await fs.writeFile(resolveManagedPath(cfg.blacklist, 'blacklist'), body.content, 'utf8');
-    jsonResponse(res, 200, { path: cfg.blacklist, content: body.content });
-  } catch (e) {
-    jsonResponse(res, e.statusCode || 500, { error: e.message });
-  }
-});
+  on('PUT', `/api/${list}`, async (req, res) => {
+    const content = req.body?.content;
+    if (typeof content !== 'string') {
+      return jsonResponse(res, 400, { error: `${list} content must be a string` });
+    }
+    try {
+      const { name, file } = await readListPath();
+      try {
+        validateIpList(file.toLowerCase().endsWith('.json') ? JSON.parse(content) : parseTxtFile(content));
+      } catch (err) {
+        return jsonResponse(res, 400, { error: err.message });
+      }
+      await writeManagedFile(file, content, { allowMissing: true });
+      jsonResponse(res, 200, { path: name, content });
+    } catch (err) {
+      jsonResponse(res, err.statusCode || 500, { error: err.message });
+    }
+  });
+}
 
 async function init() {
-  await fs.mkdir(getServicesDir(), { recursive: true });
-  try { await fs.access(getConfigFile()); }
-  catch { await fs.writeFile(getConfigFile(), JSON.stringify({}, null, 2)); }
+  await fs.mkdir(getServicesDir(), { recursive: true, mode: 0o700 });
+  if (!(await fs.lstat(getServicesDir())).isDirectory()) throw new Error('Services must be a real directory');
+  try {
+    await checkManagedFile(getConfigFile());
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    await writeManagedFile(getConfigFile(), '{}', { create: true });
+  }
 }
 
 async function startServer(portOrOptions = 3001, maybeOptions) {
   const options = normalizeStartOptions(portOrOptions, maybeOptions);
+  const assets = await loadAdminAssets();
   await init();
-  const server = http.createServer((req, res) => {
-    let u;
-    try {
-      u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    } catch {
+  let pendingMutation = Promise.resolve();
+  const server = http.createServer({
+    requestTimeout: 15_000,
+    headersTimeout: 10_000,
+    connectionsCheckingInterval: 1000,
+  }, (req, res) => {
+    const host = req.headers.host?.toLowerCase();
+    const origin = allowedAdminOrigin(host, server.address(), options.externalOrigin);
+    if (!origin) return jsonResponse(res, 421, { error: 'Unrecognized admin host' });
+    if (!req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
       return jsonResponse(res, 400, { error: 'Invalid request URL' });
     }
+    const u = new URL(req.url, origin);
+    const asset = req.method === 'GET' && Object.hasOwn(assets, u.pathname) ? assets[u.pathname] : null;
+    if (asset) {
+      res.writeHead(200, {
+        'Content-Type': asset.type,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      });
+      return res.end(asset.body);
+    }
 
-    if (u.pathname.startsWith('/api/') && options.token) {
+    if (u.pathname.startsWith('/api/')) {
       const clientIp = req.socket.remoteAddress || 'unknown';
-      const lockoutMs = getAdminLockoutMs(clientIp);
-      if (lockoutMs > 0) {
-        const retryAfter = Math.max(1, Math.ceil(lockoutMs / 1000));
-        res.writeHead(429, {
-          'Content-Type': 'application/json',
-          'Retry-After': String(retryAfter),
-          'Cache-Control': 'no-store',
-        });
-        return res.end(JSON.stringify({ error: 'Too many failed authentication attempts' }, null, 2));
-      }
       if (!hasValidAdminToken(req, options.token)) {
-        const remaining = recordAdminAuthFailure(clientIp);
-        if (remaining > 0) {
-          const retryAfter = Math.max(1, Math.ceil(remaining / 1000));
-          res.writeHead(429, {
-            'Content-Type': 'application/json',
-            'Retry-After': String(retryAfter),
-            'Cache-Control': 'no-store',
-          });
-          return res.end(JSON.stringify({ error: 'Too many failed authentication attempts' }, null, 2));
+        const lockoutMs = getAdminLockoutMs(clientIp) || recordAdminAuthFailure(clientIp);
+        if (lockoutMs > 0) {
+          res.setHeader('Retry-After', String(Math.max(1, Math.ceil(lockoutMs / 1000))));
+          return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
         }
-        res.writeHead(401, {
-          'Content-Type': 'application/json',
-          'WWW-Authenticate': 'Bearer realm="reverse-proxy-admin"',
-          'Cache-Control': 'no-store',
-        });
-        return res.end(JSON.stringify({ error: 'Unauthorized' }, null, 2));
+        res.setHeader('WWW-Authenticate', 'Bearer realm="reverse-proxy-admin"');
+        return jsonResponse(res, 401, { error: 'Unauthorized' });
       }
       adminAuthFailures.delete(clientIp);
     }
 
     if (u.pathname.startsWith('/api/') && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
-      if (!hasValidAdminOrigin(req)) {
+      if (req.headers.origin && req.headers.origin !== origin) {
         return jsonResponse(res, 403, { error: 'Cross-origin request denied' });
       }
       if (['POST', 'PUT'].includes(req.method)) {
@@ -483,7 +511,22 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
           if (m) {
             const params = {};
             r.names.forEach((n, i) => params[n] = m[i + 1]);
-            await r.handler(req, res, params);
+            if (req.method === 'POST' || req.method === 'PUT') {
+              try {
+                req.body = await parseBody(req);
+              } catch (error) {
+                return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
+              }
+            }
+            if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
+              const mutation = pendingMutation.then(() => {
+                if (!res.destroyed) return r.handler(req, res, params);
+              });
+              pendingMutation = mutation.catch(() => {});
+              await mutation;
+            } else {
+              await r.handler(req, res, params);
+            }
             return;
           }
         }
@@ -496,8 +539,7 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       else res.end();
     });
   });
-  server.requestTimeout = 15_000;
-  server.headersTimeout = 10_000;
+  server.maxConnections = 64;
   server.keepAliveTimeout = 5_000;
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -507,7 +549,7 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
 
 function validateName(name) {
   // restrict file names to prevents directory traversal attacks using ../..\ or possibly unicode escape sequences
-  if (/^[a-zA-Z0-9_-]+$/.test(name)) return true;
+  if (typeof name === 'string' && /^[a-zA-Z0-9_-]+$/.test(name)) return true;
   return false;
 }
 

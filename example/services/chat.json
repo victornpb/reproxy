@@ -1,9 +1,10 @@
 {
+    "enabled": false,
     "proxyHostnames": ["chat.example.com", "chat.example.net"],
     "serverHostname": "10.0.0.11",
     "serverPort": 3000,
     "auth": true,
     "authType": "cookies",
-    "authPassword": "password",
+    "authPassword": "",
     "useTls": true
 }

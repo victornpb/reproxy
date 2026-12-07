@@ -6,6 +6,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const indexJs = path.resolve(__dirname, '..', 'index.js');
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -20,21 +24,28 @@ function getFreePort() {
 
 function rawRequest(port, chunks) {
   return new Promise((resolve, reject) => {
+    let timer;
     const socket = net.connect({ host: '127.0.0.1', port }, () => {
       const list = Array.isArray(chunks) ? chunks : [chunks];
       let idx = 0;
       const sendNext = () => {
         if (idx >= list.length) return;
         socket.write(list[idx++]);
-        if (idx < list.length) setTimeout(sendNext, 25);
+        if (idx < list.length) timer = setTimeout(sendNext, 25);
       };
       sendNext();
     });
     const received = [];
     socket.on('data', chunk => received.push(chunk));
     socket.on('end', () => resolve(Buffer.concat(received).toString('utf8')));
-    socket.on('close', () => resolve(Buffer.concat(received).toString('utf8')));
-    socket.on('error', reject);
+    socket.on('close', () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(received).toString('utf8'));
+    });
+    socket.setTimeout(3500, () => socket.destroy(new Error('Request did not complete')));
+    socket.on('error', error => {
+      if (error.code !== 'ECONNRESET') reject(error);
+    });
   });
 }
 
@@ -44,11 +55,18 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   fs.mkdirSync(servicesDir, { recursive: true });
 
   // Upstream test server that echoes request path and headers as JSON
-  const upstream = http.createServer((req, res) => {
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = [];
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      return;
+    }
     const body = JSON.stringify({
       method: req.method,
       url: req.url,
       headers: req.headers,
+      body: Buffer.concat(chunks).toString(),
     });
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
     res.end(body);
@@ -63,6 +81,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     tls: false,
     adminPort: null,
     headerTimeoutMs: 300,
+    requestBodyTimeoutMs: 200,
     authMaxFailures: 3,
     authLockoutMs: 60000,
     logLevel: 0,
@@ -72,6 +91,9 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     supportedVersions: ['HTTP/1.1'],
     useTls: false,
     rejectUnauthorized: true,
+    whitelist: 'default-allow.conf',
+    blacklist: 'default-deny.conf',
+    realIpHeader: 'X-Other-Client-IP',
     auth: false,
     authType: 'cookies',
     authCookie: 'ProxyAuth',
@@ -79,13 +101,19 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     cookieMaxAge: 3600,
     modifiedHeaders: {
       Host: '%{serverOptions.serverHostname}:%{serverOptions.serverPort}',
+      'Content-Length': null,
+      'Transfer-Encoding': 'chunked',
     },
   }, null, 2));
+  fs.writeFileSync(path.join(tmpDir, 'default-allow.conf'), '127.0.0.1\n');
+  fs.writeFileSync(path.join(tmpDir, 'default-deny.conf'), '');
+  fs.writeFileSync(path.join(tmpDir, 'malformed.json'), '[null]');
 
   fs.writeFileSync(path.join(servicesDir, 'public.json'), JSON.stringify({
     proxyHostnames: ['public.local', '**.wild.local'],
     serverHostname: '127.0.0.1',
     serverPort: upstreamPort,
+    whitelist: 'default-allow.conf',
     uriBypass: {
       '/health': { statusCode: 200, statusMessage: 'OK', headers: { 'Content-Type': 'text/plain' }, data: 'ok ✓' },
       '/empty': { statusCode: 204, statusMessage: 'No Content' },
@@ -137,8 +165,13 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     serverPort: upstreamPort,
     whitelist: 'does-not-exist.conf',
   }, null, 2));
+  fs.writeFileSync(path.join(servicesDir, 'invalid-ip-list.json'), JSON.stringify({
+    proxyHostnames: ['invalid-list.local'],
+    serverHostname: '127.0.0.1',
+    serverPort: upstreamPort,
+    blacklist: 'malformed.json',
+  }));
 
-  const indexJs = path.resolve(__dirname, '..', 'index.js');
   const child = spawn(process.execPath, [indexJs, 'start'], {
     cwd: tmpDir,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -215,11 +248,33 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   assert.equal(payload.headers.upgrade, undefined);
   assert.equal(payload.headers['x-hop-secret'], undefined);
 
+  // Framing and origin metadata survive configurable forwarding and filtering.
+  resp = await rawRequest(proxyPort, [
+    'POST /ingest HTTP/1.1\r\nHost: public.local\r\nContent-Length: 5\r\nOrigin: https://client.example\r\n' +
+      'X-Forwarded-For: 192.0.2.5\r\nX-Other-Client-IP: 192.0.2.6\r\nForwarded: for=192.0.2.7\r\n\r\n',
+    'hello',
+  ]);
+  assert.match(resp, /^HTTP\/1\.1 200 OK/);
+  payload = JSON.parse(resp.split('\r\n\r\n')[1]);
+  assert.equal(payload.body, 'hello');
+  assert.equal(payload.headers['content-length'], '5');
+  assert.equal(payload.headers['transfer-encoding'], undefined);
+  assert.equal(payload.headers.origin, 'https://client.example');
+  assert.equal(payload.headers['x-forwarded-for'], '127.0.0.1');
+  assert.equal(payload.headers['x-other-client-ip'], undefined);
+  assert.equal(payload.headers.forwarded, undefined);
+
   // 5c. Slowloris header timeout disconnects stalled client
   const slowStart = Date.now();
   resp = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: public.local\r\n');
   assert.equal(resp, '');
   assert.ok(Date.now() - slowStart < 2000, 'Slowloris connection should time out promptly');
+  assert.equal(await rawRequest(proxyPort, [
+    'GET /health HTTP/1.1\r\nHost: public.local\r\nX-Comment: ', ...Array(30).fill('a'), '\r\n\r\n',
+  ]), '');
+  assert.equal(await rawRequest(proxyPort, [
+    'POST /upload HTTP/1.1\r\nHost: public.local\r\nContent-Length: 18\r\n\r\n', ...Array(18).fill('a'),
+  ]), '');
 
   // 6. Basic auth: 401 then 200 with Authorization header stripped
   resp = await rawRequest(proxyPort, 'GET /secret HTTP/1.1\r\nHost: basic.local\r\n\r\n');
@@ -281,4 +336,87 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   resp = await rawRequest(proxyPort, 'GET /api HTTP/1.1\r\nHost: header.local\r\nX-Proxy-Auth: token123\r\n\r\n');
   assert.match(resp, /^HTTP\/1\.1 429 Too Many Requests/);
   assert.match(resp, /Retry-After:/);
+  assert.match(await rawRequest(proxyPort, `GET /private HTTP/1.1\r\nHost: form.local\r\nCookie: ProxyAuth=${sessionToken}\r\n\r\n`), /^HTTP\/1\.1 200 OK/);
+  for (let i = 0; i < 3; i++) {
+    await rawRequest(proxyPort, 'GET /private HTTP/1.1\r\nHost: form.local\r\nCookie: ProxyAuth=expired\r\n\r\n');
+  }
+  assert.match(await rawRequest(proxyPort, 'GET /private HTTP/1.1\r\nHost: form.local\r\n\r\n'), /^HTTP\/1\.1 429/);
+  assert.match(await rawRequest(proxyPort, `GET /private HTTP/1.1\r\nHost: form.local\r\nCookie: ProxyAuth=${sessionToken}\r\n\r\n`), /^HTTP\/1\.1 200 OK/);
+  assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: invalid-list.local\r\n\r\n'), '');
+  fs.writeFileSync(path.join(tmpDir, 'default-deny.conf'), '127.0.0.0/8\n');
+  assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: go.local\r\n\r\n'), '');
+  fs.writeFileSync(path.join(tmpDir, 'default-deny.conf'), '');
+
+  const configFile = path.join(tmpDir, 'config.json');
+  const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  fs.writeFileSync(configFile, JSON.stringify({ ...config, trustedProxyIps: ['127.0.0.1'] }));
+  const trustedRequest = 'GET /hello HTTP/1.1\r\nHost: public.local\r\nX-Other-Client-IP: 2001:0DB8::A\r\n\r\n';
+  const deadline = Date.now() + 3500;
+  do {
+    resp = await rawRequest(proxyPort, trustedRequest);
+    payload = JSON.parse(resp.split('\r\n\r\n')[1]);
+    if (payload.headers['x-forwarded-for'] === '2001:db8::a') break;
+    await delay(40);
+  } while (Date.now() < deadline);
+  assert.equal(payload.headers['x-forwarded-for'], '2001:db8::a');
+
+  fs.writeFileSync(path.join(tmpDir, 'default-allow.conf'), '192.0.2.20\n');
+  assert.equal(await rawRequest(proxyPort, 'GET /health HTTP/1.1\r\nHost: public.local\r\n\r\n'), '');
+  assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: go.local\r\n\r\n'), '');
+});
+
+test('global policy fails closed at startup and reloads atomically', { timeout: 15_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-policy-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, 'services'));
+  fs.writeFileSync(path.join(dir, 'services', '_defaults.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'services', 'site.json'), JSON.stringify({
+    proxyHostnames: ['policy.local'], redirect: 'https://example.test/',
+  }));
+  const port = await getFreePort();
+  const configFile = path.join(dir, 'config.json');
+  const configure = whitelist => fs.writeFileSync(configFile, JSON.stringify({
+    port, whitelist, hostname: '127.0.0.1', logLevel: 0,
+  }));
+  const launch = () => spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: 'ignore' });
+
+  configure('missing.conf');
+  const failed = launch();
+  assert.equal((await once(failed, 'exit'))[0], 1);
+  fs.writeFileSync(path.join(dir, 'first.conf'), '127.0.0.1\n');
+  configure('first.conf');
+  const running = launch();
+  const exited = once(running, 'exit');
+  t.after(async () => {
+    running.kill();
+    await exited;
+  });
+
+  const request = () => rawRequest(port, 'GET / HTTP/1.1\r\nHost: policy.local\r\n\r\n');
+  async function waitForReply(matches) {
+    const deadline = Date.now() + 3500;
+    let reply;
+    do {
+      try {
+        reply = await request();
+        if (matches(reply)) return;
+      } catch (err) {
+        if (err.code !== 'ECONNREFUSED') throw err;
+      }
+      await delay(40);
+    } while (Date.now() < deadline);
+    assert.fail(`Global access policy did not converge. Last reply: ${reply}`);
+  }
+  const allowed = reply => /^HTTP\/1\.1 302/.test(reply);
+  await waitForReply(allowed);
+  configure('second.conf');
+  await delay(750);
+  assert.match(await request(), /^HTTP\/1\.1 302/);
+  fs.writeFileSync(path.join(dir, 'second.conf'), '192.0.2.1\n');
+  await waitForReply(reply => reply === '');
+  fs.writeFileSync(path.join(dir, 'second.conf'), 'invalid\n');
+  await delay(750);
+  assert.equal(await request(), '');
+  fs.writeFileSync(path.join(dir, 'second.conf'), '127.0.0.1\n');
+  await waitForReply(allowed);
 });

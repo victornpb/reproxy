@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const { startServer } = require('../admin');
 
 test('admin API security, validation, and CRUD workflows', async (t) => {
@@ -23,8 +24,10 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   fs.writeFileSync(path.join(tmpDir, 'services', 'broken.json'), '{not valid json');
 
   process.chdir(tmpDir);
-  const token = 'super-secret-token';
-  const server = await startServer({ port: 0, hostname: '127.0.0.1', token });
+  const token = 'test-only-admin-token-fixture-000000';
+  await assert.rejects(startServer({ port: 0 }), /requires a bearer token/);
+  await assert.rejects(startServer({ port: 0, hostname: '0.0.0.0', token }), /loopback/);
+  const server = await startServer({ port: 0, hostname: '127.0.0.1', token, origin: 'https://admin.example.test' });
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
@@ -35,6 +38,34 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   });
 
   const authHeaders = { Authorization: `Bearer ${token}` };
+  function requestWithHost(host, origin) {
+    return new Promise((resolve, reject) => {
+      const request = http.request(`${baseUrl}/api/config`, {
+        method: 'PUT',
+        headers: { ...authHeaders, Host: host, Origin: origin, 'Content-Type': 'application/json' },
+      }, response => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode));
+      });
+      request.on('error', reject);
+      request.end(JSON.stringify({ port: 8080, whitelist: 'ip-whitelist.conf', blacklist: 'ip-blacklist.conf' }));
+    });
+  }
+
+  assert.equal(await requestWithHost('unrecognized.example.test', 'http://unrecognized.example.test'), 421);
+  assert.equal(await requestWithHost('admin.example.test', 'http://admin.example.test'), 403);
+  assert.equal(await requestWithHost('admin.example.test', 'https://admin.example.test'), 200);
+
+  const ui = await fetch(baseUrl);
+  assert.equal(ui.status, 200);
+  assert.match(ui.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(await ui.text(), /src="\/assets\/admin\.js"/);
+  const bundle = await (await fetch(`${baseUrl}/assets/admin.js`)).text();
+  assert.match(bundle, /import .* from "\/assets\/vue\.js"/);
+  assert.doesNotMatch(bundle, /sessionStorage/);
+  const runtime = await fetch(`${baseUrl}/assets/vue.js`);
+  assert.equal(runtime.status, 200);
+  await runtime.arrayBuffer();
 
   // Unauthorized without bearer token
   let res = await fetch(`${baseUrl}/api/services`);
@@ -132,4 +163,37 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
     body: JSON.stringify({ content: 'a'.repeat(1024 * 1024 + 100) }),
   });
   assert.equal(res.status, 413);
+
+  res = await fetch(`${baseUrl}/api/whitelist`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: '2001:db8::/129' }),
+  });
+  assert.equal(res.status, 400);
+  assert.equal(fs.readFileSync('ip-whitelist.conf', 'utf8'), '127.0.0.1\n');
+
+  fs.writeFileSync('keep.conf', '127.0.0.1\n');
+  fs.unlinkSync('ip-whitelist.conf');
+  fs.symlinkSync('keep.conf', 'ip-whitelist.conf');
+  res = await fetch(`${baseUrl}/api/whitelist`, { headers: authHeaders });
+  assert.equal(res.status, 400);
+  res = await fetch(`${baseUrl}/api/whitelist`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: '2001:db8::/32' }),
+  });
+  assert.equal(res.status, 400);
+  assert.equal(fs.readFileSync('keep.conf', 'utf8'), '127.0.0.1\n');
+
+  const create = () => fetch(`${baseUrl}/api/services`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'concurrent', config: { enabled: false } }),
+  });
+  const statuses = (await Promise.all([create(), create()])).map(response => response.status);
+  assert.deepEqual(statuses.sort(), [201, 400]);
+
+  for (let i = 0; i < 10; i++) await fetch(`${baseUrl}/api/config`);
+  assert.equal((await fetch(`${baseUrl}/api/config`)).status, 429);
+  assert.equal((await fetch(`${baseUrl}/api/config`, { headers: authHeaders })).status, 200);
 });

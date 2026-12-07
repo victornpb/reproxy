@@ -7,9 +7,11 @@
     "whitelist": "ip-whitelist.conf",
     "blacklist": "ip-blacklist.conf",
     "additionalProxyServerOptions": {},
-    "adminPort": 3001,
+    "adminPort": null,
     "adminHostname": "127.0.0.1",
     "adminToken": null,
+    "adminOrigin": null,
+    "trustedProxyIps": [],
     "logLevel": {
         "PROXY_DEBUG": 0,
         "PROXY_INFO": 1,

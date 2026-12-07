@@ -9,7 +9,7 @@ For example: `plex.yourdomain.com` → `localhost:32400`
 - Manage multiple services on your local network easily.
 - Only port forward a single port on your router.
 - Access each service using different domains or subdomains—no more typing ports!
-- No dependencies—just install and run!
+- Install with npm and run from your configuration directory.
 - Simple setup in under 1 minute.
 - Pre-configured to work with Cloudflare for:
     - Extra security with Cloudflare's default protection.
@@ -48,7 +48,7 @@ For example: `plex.yourdomain.com` → `localhost:32400`
   *(for instructions check the [readme](./example/) inside your folder)*
 
 Security notes:
-- The admin UI now binds to `127.0.0.1` by default. If you expose it on another host, set `adminToken`.
+- The admin UI is disabled by default. Set `adminPort` and a random `adminToken` to enable it on loopback. Use an encrypted tunnel or a TLS terminator for remote access.
 - Upstream TLS certificate validation is enabled by default when `useTls` is `true`. Only set `rejectUnauthorized: false` for intentionally trusted self-signed/internal certs.
 
 5. Start the proxy  

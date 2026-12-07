@@ -4,7 +4,7 @@
     "serverPort": 80,
     "auth": false,
     "authType": "cookies",
-    "authPassword": "password",
+    "authPassword": "",
     "useTls": false,
     "modifiedHeaders": { },
     "additionalServerOptions": { },

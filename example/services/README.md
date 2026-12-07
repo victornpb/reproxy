@@ -11,13 +11,14 @@ A service looks something like this:
 chat.json
 ```json
 {
+    "enabled": false,
     "proxyHostnames": ["chat.example.com", "chat.example.net"],
     "serverHostname": "10.0.0.11",
     "serverPort": 3000,
     "useTls": false,
     "auth": true,
     "authType": "cookies",
-    "authPassword": "password"
+    "authPassword": ""
 }
 ```
 
@@ -45,6 +46,7 @@ You can use this to disable a service or to have drafts.
     },                                        
     "customAuthHeader": "X-HTTP-Reverse-Proxy-Authorization",          // Header used for custom header based authorization
     "authCookie": "HTTP-Reverse-Proxy-Authorization",                  // Cookie used for cookie based authorization
+    "secureCookies": false,                                          // Set true if HTTPS terminates before the proxy
     "cookieMaxAge": 86400,                                             // How long the authorization cookie lasts
     "forceUri": "/test",                                               // Force a specific URI/path
     "redirect": "https://google.com",                                  // Redirect
@@ -73,3 +75,11 @@ Properties not specified in individual service files will inherit values from `_
 Values defined in services take preference over defaults.
 
 This file supports live changes.
+
+Exact hostnames take precedence over wildcards. A hostname that matches multiple services at the same level is rejected, including when a matching service is disabled.
+
+Service IP lists accept IPv4 and IPv6 addresses and CIDRs. Empty list paths inherit the service defaults. The global and effective service IP policies both apply to the connected peer. A leading proxy must enforce any end-user IP admission policy that depends on forwarded identity.
+
+Client-supplied forwarding headers are stripped. The proxy sets `X-Forwarded-For` to the connected peer or to the validated address from `realIpHeader` when the peer matches `trustedProxyIps`. Trusted ingress must overwrite that header. An ingress request without a valid client address has no generated `X-Forwarded-For`. Ordinary `Origin` headers are preserved by the scaffold. Remove any legacy inherited `"Origin": null` rule when the upstream uses origin validation.
+
+The proxy manages HTTP framing headers and ignores configured overrides for `Content-Length` and hop-by-hop headers. A custom `Host` rewrite must produce a valid authority.

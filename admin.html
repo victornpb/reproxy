@@ -5,8 +5,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
   <title>Reverse Proxy Management</title>
-  <script src="https://cdn.jsdelivr.net/npm/vue@2.6.14/dist/vue.js"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;700&display=swap" rel="stylesheet">
   <style>
     :root {
       --htmlFontSize: 100%;
@@ -437,13 +435,15 @@
 </head>
 
 <body>
-  <div id="app">
+  <!-- admin-template -->
+  <div>
 	    <header class="toolbar">
 	      <button @click="toggleSidebar">☰</button>
 	      <div>Reverse Proxy</div>
-	      <div style="margin-left:auto; display:flex; align-items:center; gap:0.5rem;">
-	        <input type="password" v-model="adminToken" @change="rememberAdminToken" placeholder="Admin token" style="width:220px; padding:0.5rem;">
-	      </div>
+	      <form @submit.prevent="connectAdmin" autocomplete="off" style="margin-left:auto; display:flex; align-items:center; gap:0.5rem;">
+	        <input type="password" v-model.trim="adminToken" aria-label="Admin token" placeholder="Admin token" style="width:220px; padding:0.5rem;" required>
+          <button type="submit">Connect</button>
+	      </form>
 	    </header>
     <div class="container">
       <aside class="sidebar" :class="{ collapsed: isSidebarCollapsed, open: isSidebarOpen }">
@@ -488,7 +488,7 @@
                 <label class="row">Enabled <input type="checkbox" class="vt-toggle" :checked="Boolean(config.adminPort)" @change="config.adminPort = $event.target.checked ? (config.adminPort || 3001) : null"></label>
                 <label>Admin Port: <input type="number" min="1" max="65535" v-model.number="config.adminPort"></label>
 	                <label>Admin Hostname: <input type="text" v-model="config.adminHostname" placeholder="127.0.0.1"></label>
-	                <label>Admin Token: <input type="password" v-model="config.adminToken" placeholder="Required for non-loopback binding"></label>
+	                <label>Admin Token: <input type="password" v-model="config.adminToken" placeholder="Required when admin is enabled"></label>
 	                <small>
 	                  The port on which this admin interface will be available. Leaving this empty will disable this admin interface.<br>
 	                  The admin interface binds to <code>127.0.0.1</code> by default. If you expose it on any other host, set an admin token.<br>
@@ -821,16 +821,19 @@
     </div>
   </div>
 
-  <script>
-    new Vue({
-      el: '#app',
+  <!-- /admin-template -->
+
+  <script type="module">
+    import { createApp } from '/assets/vue.js';
+    createApp({
+      render,
       data() {
 	        return {
 	          isSidebarCollapsed: false,
 	          isSidebarOpen: false,
 	          view: 'services',
 	          hostnames: '',
-	          adminToken: sessionStorage.getItem('reverseProxyAdminToken') || '',
+	          adminToken: '',
 	          
 	          config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '' },
 	          services: [],
@@ -854,25 +857,17 @@
           errorMessage: ''
         };
       },
-      mounted() {
-        this.loadServices();
-        this.loadConfig();
-      },
 	      methods: {
-	        async apiFetch(url, options = {}, allowRetry = true) {
+	        async connectAdmin() {
+            const response = await this.loadServices();
+            if (response) await this.loadConfig();
+          },
+	        async apiFetch(url, options = {}) {
 	          this.errorMessage = '';
 	          try {
 	            const headers = new Headers(options.headers || {});
 	            if (this.adminToken) headers.set('Authorization', `Bearer ${this.adminToken}`);
 	            const response = await fetch(url, { ...options, headers });
-	            if (response.status === 401 && allowRetry) {
-	              const token = window.prompt('Admin token required');
-	              if (token) {
-	                this.adminToken = token.trim();
-	                this.rememberAdminToken();
-	                return this.apiFetch(url, options, false);
-	              }
-	            }
 	            if (!response.ok) {
 	              const body = await response.json().catch(() => ({}));
 	              this.errorMessage = body.error || `Request failed with status ${response.status}`;
@@ -883,10 +878,6 @@
 	            this.errorMessage = error.message || 'Request failed';
 	            return null;
 	          }
-	        },
-	        rememberAdminToken() {
-	          if (this.adminToken) sessionStorage.setItem('reverseProxyAdminToken', this.adminToken);
-	          else sessionStorage.removeItem('reverseProxyAdminToken');
 	        },
 	        toggleSidebar() {
 	          this.isSidebarCollapsed = !this.isSidebarCollapsed;
@@ -991,6 +982,7 @@
 	          const res = await this.apiFetch('/api/services');
 	          if (!res) return;
 	          this.services = await res.json();
+            return res;
 	        },
         async editService(name) {
 		  this.originalServiceName = name || '';
@@ -1151,25 +1143,28 @@
           return 'INVALID';
         },
         setPasswordType(type) {
-          if (type === 'single_pw') this.currService.config.authPassword = 'password';
-          else if (type === 'multiple_pw') this.currService.config.authPassword = ['password'];
-          else if (type === 'multiple_user_pw') this.currService.config.authPassword = { 'user': 'password' };
+          if (type === 'single_pw') this.currService.config.authPassword = '';
+          else if (type === 'multiple_pw') this.currService.config.authPassword = [''];
+          else if (type === 'multiple_user_pw') this.currService.config.authPassword = { user: '' };
         },
 
         addUser() {
-          this.$set(this.currService.config.authPassword, '', '');
+          this.currService.config.authPassword[""] = "";
         },
         removeUser(user) {
-          this.$delete(this.currService.config.authPassword, user);
+          delete this.currService.config.authPassword[user];
         },
         renameUser(newUser, oldUser) {
           if (!newUser || newUser === oldUser) return;
+          if (oldUser === newUser || Object.hasOwn(this.currService.config.authPassword, newUser)) return;
           const pass = this.currService.config.authPassword[oldUser];
-          this.$delete(this.currService.config.authPassword, oldUser);
-          this.$set(this.currService.config.authPassword, newUser, pass);
+          Object.defineProperty(this.currService.config.authPassword, newUser, {
+            value: pass, configurable: true, enumerable: true, writable: true
+          });
+          delete this.currService.config.authPassword[oldUser];
         },
       }
-    });
+    }).mount('#app');
   </script>
 </body>
 

@@ -4,6 +4,6 @@
     "serverPort": 8096,
     "auth": false,
     "authType": "basic",
-    "authPassword": "password",
+    "authPassword": "",
     "useTls": false
 }
