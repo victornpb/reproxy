@@ -5,7 +5,7 @@ const headersRegex = /^(.*?): ?(.*)$/m; // Host: localhost
 
 // Regex
 const requestLineRegex = /^(.*) (.*) (HTTP\/\d*\.\d*)$/im; // GET /hello/world HTTP/1.1
-const hostnameRegex = /[^:]*/; // localhost (excludes port)
+const hostnameRegex = /^([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*|\[[0-9a-fA-F:]+\])(?::\d+)?$/; // localhost or [::1] (excludes port)
 
 function splitOnce(input, delimiter) {
   const idx = input.indexOf(delimiter);
@@ -56,11 +56,27 @@ function ipMatch(ip, matches) {
   matches.forEach(match => {
     if (matched) return;
     const [subnet, bits] = match.split("/");
-    if (bits) {
-      const subnetBinary = subnet.split(".").map(octet => parseInt(octet).toString(2).padStart(8, "0")).join("");
-      const ipBinary = ip.split(".").map(octet => parseInt(octet).toString(2).padStart(8, "0")).join("");
-      const maskedSubnet = subnetBinary.substring(0, parseInt(bits));
-      const maskedIp = ipBinary.substring(0, parseInt(bits));
+    if (bits !== undefined) {
+      const bitCount = Number(bits);
+      const subnetOctets = subnet.split(".");
+      const ipOctets = ip.split(".");
+      if (
+        !Number.isInteger(bitCount) ||
+        bitCount < 0 ||
+        bitCount > 32 ||
+        subnetOctets.length !== 4 ||
+        ipOctets.length !== 4
+      ) return;
+      const toBinary = octets => octets.map(octet => {
+        const n = Number(octet);
+        if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+        return n.toString(2).padStart(8, "0");
+      });
+      const subnetParts = toBinary(subnetOctets);
+      const ipParts = toBinary(ipOctets);
+      if (subnetParts.includes(null) || ipParts.includes(null)) return;
+      const maskedSubnet = subnetParts.join("").substring(0, bitCount);
+      const maskedIp = ipParts.join("").substring(0, bitCount);
       if (maskedSubnet === maskedIp) matched = match;
     } else {
       if (ip === match) matched = match;
@@ -111,11 +127,13 @@ function findService(services, hostname) {
     for (const service of services.values()) {
       if (service && service.proxyHostnames) {
         for (const pattern of service.proxyHostnames) {
-          // Convert wildcard pattern to regex.
+          if (!pattern || typeof pattern !== "string") continue;
+          // Convert wildcard pattern to regex (** matches across dots, * matches a single label).
           const regexPattern = "^" + pattern
-            .replace(/\./g, "\\.")
-            .replace(/\*\*/g, ".*")
-            .replace(/\*/g, "[^.]+") + "$";
+            .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+            .replace(/\*\*/g, "\0DOUBLE_STAR\0")
+            .replace(/\*/g, "[^.]+")
+            .replace(/\0DOUBLE_STAR\0/g, ".*") + "$";
           if (new RegExp(regexPattern, "i").test(hostname)) {
             return service;
           }
@@ -137,8 +155,16 @@ function findService(services, hostname) {
  */
 function formatString(string, options, undef = "") {
   let formatted = string;
-  // Object.entries(options).forEach(([key, value]) => formatted = formatted.replace(new RegExp(`%{${key}}`, "g"), value));
-  formatted = formatted.replace(/%{(.*?)}/g, (string, match) => match.split(".").reduce((prev, curr) => prev[curr] ?? undef, options));
+  formatted = formatted.replace(/%{(.*?)}/g, (_, match) => {
+    let curr = options;
+    for (const part of match.split(".")) {
+      if (curr === null || curr === undefined || typeof curr !== "object" || !Object.hasOwn(curr, part)) {
+        return undef;
+      }
+      curr = curr[part];
+    }
+    return curr ?? undef;
+  });
   return formatted;
 }
 
@@ -149,9 +175,9 @@ function formatString(string, options, undef = "") {
  */
 function parseCookies(cookiesString) {
   const cookies = {};
-  const parts = cookiesString.split(/; /);
+  const parts = cookiesString.split(/;\s*/);
   for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
+    const part = parts[i].trim();
     const [name, value] = splitOnce(part, "=");
     if (name) cookies[name] = value;
   }
@@ -287,8 +313,10 @@ function createLiveFileMap(globPattern, onRead) {
           }
         } else {
           // console.log(`File removed: ${filename}`);
-          const key = path.basename(filename, `.${fileExtension}`);
-          map.delete(key);
+          if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {
+            const key = path.basename(filename, `.${fileExtension}`);
+            map.delete(key);
+          }
         }
       } else if (eventType === 'change') {
         if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {

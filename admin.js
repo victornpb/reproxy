@@ -5,12 +5,21 @@ const path = require('path');
 const { URL } = require('url');
 
 const CLI_PATH = path.resolve(__dirname);
-const CURRENT_DIR = process.cwd();
 
 const ADMIN_HTML = path.join(CLI_PATH, 'admin.html');
-const SERVICES_DIR = path.join(CURRENT_DIR, '/services/');
-const CONFIG_FILE = path.join(CURRENT_DIR, 'config.json');
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
+
+function getCurrentDir() {
+  return process.cwd();
+}
+
+function getServicesDir() {
+  return path.join(getCurrentDir(), 'services');
+}
+
+function getConfigFile() {
+  return path.join(getCurrentDir(), 'config.json');
+}
 
 const routes = [];
 function on(method, pattern, handler) {
@@ -106,8 +115,9 @@ function hasValidAdminOrigin(req) {
 }
 
 function resolveManagedPath(filePath, label) {
-  const resolved = path.resolve(CURRENT_DIR, filePath);
-  if (!resolved.startsWith(CURRENT_DIR + path.sep)) {
+  const currentDir = getCurrentDir();
+  const resolved = path.resolve(currentDir, filePath);
+  if (!resolved.startsWith(currentDir + path.sep)) {
     throw Object.assign(new Error(`Invalid ${label} path`), { statusCode: 400 });
   }
   return resolved;
@@ -117,7 +127,7 @@ function getServiceFile(name) {
   if (!validateName(name)) {
     throw Object.assign(new Error('Invalid name'), { statusCode: 403 });
   }
-  return path.join(SERVICES_DIR, `${name}.json`);
+  return path.join(getServicesDir(), `${name}.json`);
 }
 
 on('GET', '/', async (req, res) => {
@@ -137,13 +147,18 @@ on('GET', '/', async (req, res) => {
 
 on('GET', '/api/services', async (req, res) => {
   try {
-    const files = await fs.readdir(SERVICES_DIR);
+    const servicesDir = getServicesDir();
+    const files = await fs.readdir(servicesDir);
     const out = [];
     for (const f of files) {
       if (f.endsWith('.json')) {
-        const text = await fs.readFile(path.join(SERVICES_DIR, f), 'utf8');
-        const cfg = JSON.parse(text);
-        out.push({ name: path.basename(f, '.json'), config: cfg });
+        try {
+          const text = await fs.readFile(path.join(servicesDir, f), 'utf8');
+          const cfg = JSON.parse(text);
+          out.push({ name: path.basename(f, '.json'), config: cfg });
+        } catch (err) {
+          console.error(`Failed to read service file ${f}:`, err.message);
+        }
       }
     }
     jsonResponse(res, 200, out);
@@ -160,7 +175,7 @@ on('POST', '/api/services', async (req, res) => {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   const { name, config } = body;
-  if (!name || typeof config !== 'object' || config === null) {
+  if (!name || typeof config !== 'object' || config === null || Array.isArray(config)) {
     return jsonResponse(res, 400, { error: 'Missing name or invalid config' });
   }
   let file;
@@ -173,8 +188,12 @@ on('POST', '/api/services', async (req, res) => {
     await fs.access(file);
     return jsonResponse(res, 400, { error: 'Already exists' });
   } catch {}
-  await fs.writeFile(file, JSON.stringify(config, null, 2));
-  jsonResponse(res, 201, { name, config });
+  try {
+    await fs.writeFile(file, JSON.stringify(config, null, 2));
+    jsonResponse(res, 201, { name, config });
+  } catch {
+    jsonResponse(res, 500, { error: 'Could not create service' });
+  }
 });
 
 on('GET', '/api/services/:name', async (req, res, p) => {
@@ -265,7 +284,7 @@ on('DELETE', '/api/services/:name', async (req, res, p) => {
 
 on('GET', '/api/config', async (req, res) => {
   try {
-    const text = await fs.readFile(CONFIG_FILE, 'utf8');
+    const text = await fs.readFile(getConfigFile(), 'utf8');
     const cfg = JSON.parse(text);
     jsonResponse(res, 200, cfg);
   } catch {
@@ -277,6 +296,9 @@ on('PUT', '/api/config', async (req, res) => {
   let cfg;
   try {
     cfg = await parseBody(req);
+    if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
+      throw Object.assign(new Error('Config must be a JSON object'), { statusCode: 400 });
+    }
     // validate whitelist and blacklist paths stay inside the working directory
     if (cfg.whitelist) {
       resolveManagedPath(cfg.whitelist, 'whitelist');
@@ -288,7 +310,7 @@ on('PUT', '/api/config', async (req, res) => {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
   try {
-    await fs.writeFile(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+    await fs.writeFile(getConfigFile(), JSON.stringify(cfg, null, 2));
     jsonResponse(res, 200, cfg);
   } catch {
     jsonResponse(res, 500, { error: 'Could not write config' });
@@ -298,9 +320,9 @@ on('PUT', '/api/config', async (req, res) => {
 // whitelist endpoints
 on('GET', '/api/whitelist', async (req, res) => {
   try {
-    const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
+    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
     const cfg = JSON.parse(cfgText);
-    if (!cfg.whitelist) throw new Error('No whitelist path configured');
+    if (!cfg.whitelist) throw Object.assign(new Error('No whitelist path configured'), { statusCode: 400 });
     const content = await fs.readFile(resolveManagedPath(cfg.whitelist, 'whitelist'), 'utf8');
     jsonResponse(res, 200, { path: cfg.whitelist, content });
   } catch (e) {
@@ -315,10 +337,13 @@ on('PUT', '/api/whitelist', async (req, res) => {
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
+  if (typeof body.content !== 'string') {
+    return jsonResponse(res, 400, { error: 'Whitelist content must be a string' });
+  }
   try {
-    const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
+    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
     const cfg = JSON.parse(cfgText);
-    if (!cfg.whitelist) throw new Error('No whitelist path configured');
+    if (!cfg.whitelist) throw Object.assign(new Error('No whitelist path configured'), { statusCode: 400 });
     await fs.writeFile(resolveManagedPath(cfg.whitelist, 'whitelist'), body.content, 'utf8');
     jsonResponse(res, 200, { path: cfg.whitelist, content: body.content });
   } catch (e) {
@@ -329,9 +354,9 @@ on('PUT', '/api/whitelist', async (req, res) => {
 // blacklist endpoints
 on('GET', '/api/blacklist', async (req, res) => {
   try {
-    const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
+    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
     const cfg = JSON.parse(cfgText);
-    if (!cfg.blacklist) throw new Error('No blacklist path configured');
+    if (!cfg.blacklist) throw Object.assign(new Error('No blacklist path configured'), { statusCode: 400 });
     const content = await fs.readFile(resolveManagedPath(cfg.blacklist, 'blacklist'), 'utf8');
     jsonResponse(res, 200, { path: cfg.blacklist, content });
   } catch (e) {
@@ -346,10 +371,13 @@ on('PUT', '/api/blacklist', async (req, res) => {
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
   }
+  if (typeof body.content !== 'string') {
+    return jsonResponse(res, 400, { error: 'Blacklist content must be a string' });
+  }
   try {
-    const cfgText = await fs.readFile(CONFIG_FILE, 'utf8');
+    const cfgText = await fs.readFile(getConfigFile(), 'utf8');
     const cfg = JSON.parse(cfgText);
-    if (!cfg.blacklist) throw new Error('No blacklist path configured');
+    if (!cfg.blacklist) throw Object.assign(new Error('No blacklist path configured'), { statusCode: 400 });
     await fs.writeFile(resolveManagedPath(cfg.blacklist, 'blacklist'), body.content, 'utf8');
     jsonResponse(res, 200, { path: cfg.blacklist, content: body.content });
   } catch (e) {
@@ -358,9 +386,9 @@ on('PUT', '/api/blacklist', async (req, res) => {
 });
 
 async function init() {
-  await fs.mkdir(SERVICES_DIR, { recursive: true });
-  try { await fs.access(CONFIG_FILE); }
-  catch { await fs.writeFile(CONFIG_FILE, JSON.stringify({}, null, 2)); }
+  await fs.mkdir(getServicesDir(), { recursive: true });
+  try { await fs.access(getConfigFile()); }
+  catch { await fs.writeFile(getConfigFile(), JSON.stringify({}, null, 2)); }
 }
 
 async function startServer(portOrOptions = 3001, maybeOptions) {
@@ -409,7 +437,11 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       }
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
-    })();
+    })().catch(err => {
+      console.error('Unhandled admin server error:', err);
+      if (!res.headersSent) jsonResponse(res, 500, { error: 'Internal server error' });
+      else res.end();
+    });
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);

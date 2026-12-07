@@ -30,7 +30,7 @@ For example: `plex.yourdomain.com` → `localhost:32400`
 
 1. Install the Proxy (Make sure [Node.js](https://nodejs.org/) is installed), then run:
     ```sh
-    npm install -g https://github.com/victornpb/reproxy.git
+    npm install -g https://github.com/victornpb/HTTP-Reverse-Proxy.git
     ```
 
 2. Create a folder for containing your proxy files
@@ -44,7 +44,7 @@ For example: `plex.yourdomain.com` → `localhost:32400`
     reverseproxy create
     ```
 
-4. Customize you proxy editing files  
+4. Customize your proxy editing files  
   *(for instructions check the [readme](./example/) inside your folder)*
 
 Security notes:
@@ -53,7 +53,7 @@ Security notes:
 
 5. Start the proxy  
     ```sh
-    # Just run this commmand inside your proxy folder
+    # Just run this command inside your proxy folder
     reverseproxy start
     ```
 

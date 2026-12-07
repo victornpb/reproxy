@@ -32,6 +32,7 @@ const CLINAME = 'proxy-cli';
 const EXAMPLE_DIR = path.join(__dirname, "example");
 const HEADER_SEPARATOR = Buffer.from('\r\n\r\n');
 const MAX_REQUEST_HEADER_BYTES = 64 * 1024;
+const MAX_AUTH_BODY_BYTES = 8 * 1024;
 
 global.LOG = LogFlag([
   "PROXY_ERROR",
@@ -55,6 +56,7 @@ global.LOG = LogFlag([
 
 // Global variables
 let proxyServer;            // proxy server instance
+let adminServerInstance;    // admin server instance
 let proxyConfig = {};       // Proxy global config (config.json)
 let serviceDefaults = {};   // Services default config (services/_defaults.json)
 let fw = new FileWatcher(); // used to watch global files (config, html, ip lists)
@@ -66,6 +68,38 @@ let defaultAuthHtmlFile = ""; // Initialize defaultAuthHtmlFile
 
 function isLoopbackHost(hostname) {
   return ['127.0.0.1', '::1', 'localhost'].includes(hostname);
+}
+
+function timingSafeEqualString(a, b) {
+  const bufA = Buffer.from(String(a));
+  const bufB = Buffer.from(String(b));
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/\\/g, "&#92;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function loadIpListFile(filePath) {
+  if (filePath.endsWith(".json")) {
+    const parsed = readJson(filePath);
+    if (!Array.isArray(parsed)) throw new Error("IP list JSON must be an array");
+    return parsed;
+  }
+  return parseTxtFile(fs.readFileSync(filePath, "utf-8"));
+}
+
+function pruneExpiredSessions(now = Date.now()) {
+  for (const [token, session] of authSessions.entries()) {
+    if (session.expiresAt <= now) authSessions.delete(token);
+  }
 }
 
 function main() {
@@ -94,6 +128,10 @@ function main() {
           port: proxyConfig.adminPort,
           hostname: adminHostname,
           token: adminToken,
+        }).then(server => {
+          adminServerInstance = server;
+        }).catch(err => {
+          LOG.PROXY_ERROR && console.error(timestamp(), `[ADMIN_SERVER] Failed to start admin server:`, err);
         });
       }
     }
@@ -254,7 +292,7 @@ function displaySummary() {
     }
     console.log(dedent(`
       ${key}:
-        Hostnames:  ${service.proxyHostnames.join(", ")}
+        Hostnames:  ${(service.proxyHostnames || []).join(", ")}
         Target:     ${service.serverHostname}:${service.serverPort}
         TLS:        ${service.useTls ? "Enabled (https)" : "Disabled"}
         Auth:       ${service.auth ? `Protected (${service.authType})` : "PUBLIC"}
@@ -288,6 +326,7 @@ function connectionHandler(proxyConnection) {
   let headerBuffer = Buffer.alloc(0);
   let headerParsed = false;
   let remainingBodyBytes = 0;
+  let pendingAuthPost = null;
 
   proxyConnection.on("data", data => {
     if (headerParsed) {
@@ -300,6 +339,16 @@ function connectionHandler(proxyConnection) {
         return destroyBothConnections();
       }
       remainingBodyBytes -= data.length;
+      if (pendingAuthPost) {
+        pendingAuthPost.chunks.push(data);
+        if (remainingBodyBytes === 0) {
+          const authHandler = pendingAuthPost.finish;
+          const bodyBuffer = Buffer.concat(pendingAuthPost.chunks);
+          pendingAuthPost = null;
+          authHandler(bodyBuffer);
+        }
+        return;
+      }
       return writeServerConnection(data);
     }
 
@@ -356,11 +405,11 @@ function connectionHandler(proxyConnection) {
       remainingBodyBytes = contentLength - rawDataBuffer.length;
       headerParsed = true;
 
-      let realIp = serviceDefaults.realIpHeader ? headers[serviceDefaults.realIpHeader] : null;
+      let realIp = serviceDefaults.realIpHeader ? getHeader(headers, serviceDefaults.realIpHeader) : null;
       let ipFormatted = realIp ? `🏛️ ${ip} 🖥 ${realIp}` : `🖥 ${ip}`;
 
       // Get hostname
-      const [hostname] = getHeader(headers, "Host")?.match(hostnameRegex) || [];
+      const [, hostname] = getHeader(headers, "Host")?.trim().match(hostnameRegex) || [];
       if (!hostname) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, `[CONNECTION_REFUSED_NO_HOST] tried to connect without 'host' header`);
         return proxyConnection.destroy();
@@ -375,7 +424,7 @@ function connectionHandler(proxyConnection) {
       const service = serviceResult;
 
       if (service.enabled === false) {
-        LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[PROXY_SERVICE_DSIABLED tried to reach a disabled service at ${hostname}`);
+        LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[PROXY_SERVICE_DISABLED] tried to reach a disabled service at ${hostname}`);
         return proxyConnection.destroy();
       }
 
@@ -383,7 +432,7 @@ function connectionHandler(proxyConnection) {
       const serviceOptions = objectDefaults(service, serviceDefaults || {});
 
       // Get real IP (if using some sort of proxy like Cloudflare)
-      realIp = serviceOptions.realIpHeader ? headers[serviceOptions.realIpHeader] : null;
+      realIp = serviceOptions.realIpHeader ? getHeader(headers, serviceOptions.realIpHeader) : null;
       ipFormatted = realIp ? `🏛️ ${ip} 🖥 ${realIp}` : `🖥 ${ip}`;
 
       // Make sure using supported version
@@ -394,16 +443,32 @@ function connectionHandler(proxyConnection) {
 
       // Check whitelist/blacklist again with custom options
       // Whitelist
-      const whitelist = serviceOptions.whitelist !== serviceDefaults.whitelist ? readJson(serviceOptions.whitelist) : null;
-      if (whitelist && !ipMatch(ip, whitelist)) {
-        LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_UNWHITELISTED] Unwhitelisted attempted to connect!`);
-        return proxyConnection.destroy();
+      if (serviceOptions.whitelist && serviceOptions.whitelist !== serviceDefaults.whitelist) {
+        let whitelist;
+        try {
+          whitelist = loadIpListFile(serviceOptions.whitelist);
+        } catch (err) {
+          LOG.SERVICE_ERROR && console.error(timestamp(), ipFormatted, '→', hostname, `[SERVICE_WHITELIST_ERROR] Failed to load whitelist "${serviceOptions.whitelist}":`, err.message);
+          return proxyConnection.destroy();
+        }
+        if (!ipMatch(ip, whitelist)) {
+          LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_UNWHITELISTED] Unwhitelisted attempted to connect!`);
+          return proxyConnection.destroy();
+        }
       }
       // Blacklist
-      const blacklist = serviceOptions.blacklist !== serviceDefaults.blacklist ? readJson(serviceOptions.blacklist) : null;
-      if (blacklist && ipMatch(ip, blacklist)) {
-        LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_BLACKLISTED] Blacklisted attempted to connect!`);
-        return proxyConnection.destroy();
+      if (serviceOptions.blacklist && serviceOptions.blacklist !== serviceDefaults.blacklist) {
+        let blacklist;
+        try {
+          blacklist = loadIpListFile(serviceOptions.blacklist);
+        } catch (err) {
+          LOG.SERVICE_ERROR && console.error(timestamp(), ipFormatted, '→', hostname, `[SERVICE_BLACKLIST_ERROR] Failed to load blacklist "${serviceOptions.blacklist}":`, err.message);
+          return proxyConnection.destroy();
+        }
+        if (ipMatch(ip, blacklist)) {
+          LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_BLACKLISTED] Blacklisted attempted to connect!`);
+          return proxyConnection.destroy();
+        }
       }
 
       // Service requires authorization
@@ -415,26 +480,48 @@ function connectionHandler(proxyConnection) {
 
         const configuredAuthTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
         if (configuredAuthTypes.some(type => ["form", "cookies"].includes(String(type).toLowerCase())) && method === "POST" && uri.startsWith("/proxy_authentication")) {
-          const form = new URLSearchParams(rawDataBuffer.toString("utf8"));
-          const username = form.get(`proxy_username_${hostname}`) || "";
-          const password = form.get(`proxy_password_${hostname}`) || "";
-          const credential = username ? `${username}:${password}` : password;
-          if (testCredentials(serviceOptions, credential)) {
-            const token = crypto.randomBytes(32).toString("base64url");
-            authSessions.set(token, {
-              hostname,
-              passwordConfig: JSON.stringify(serviceOptions.authPassword),
-              expiresAt: Date.now() + (Number(serviceOptions.cookieMaxAge) * 1000),
-            });
-            const secure = proxyConfig.tls ? "; Secure" : "";
+          if (contentLength > MAX_AUTH_BODY_BYTES) {
+            LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_REFUSED_BODY_TOO_LARGE] Auth form body exceeded ${MAX_AUTH_BODY_BYTES} bytes.`);
             return proxyConnection.end(
-              `${httpVer} 302 Found\r\n` +
-              `Location: /\r\n` +
-              `Set-Cookie: ${serviceOptions.authCookie}=${token}; Path=/; Max-Age=${serviceOptions.cookieMaxAge}; HttpOnly; SameSite=Lax${secure}\r\n` +
+              `${httpVer} 413 Payload Too Large\r\n` +
               `Connection: close\r\n` +
               `Content-Length: 0\r\n\r\n`
             );
           }
+
+          const finishFormAuth = (bodyBuffer) => {
+            const form = new URLSearchParams(bodyBuffer.toString("utf8"));
+            const username = form.get(`proxy_username_${hostname}`) || "";
+            const password = form.get(`proxy_password_${hostname}`) || "";
+            const credential = username ? `${username}:${password}` : password;
+            if (testCredentials(serviceOptions, credential)) {
+              const maxAge = Number(serviceOptions.cookieMaxAge) > 0 ? Number(serviceOptions.cookieMaxAge) : 86400;
+              if (authSessions.size > 1000) pruneExpiredSessions();
+              const token = crypto.randomBytes(32).toString("base64url");
+              authSessions.set(token, {
+                hostname,
+                passwordConfig: JSON.stringify(serviceOptions.authPassword),
+                expiresAt: Date.now() + (maxAge * 1000),
+              });
+              const secure = proxyConfig.tls ? "; Secure" : "";
+              LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED] Authenticated via form`);
+              return proxyConnection.end(
+                `${httpVer} 302 Found\r\n` +
+                `Location: /\r\n` +
+                `Set-Cookie: ${serviceOptions.authCookie}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}\r\n` +
+                `Connection: close\r\n` +
+                `Content-Length: 0\r\n\r\n`
+              );
+            }
+            LOG.AUTH_DENIED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED] Invalid form credentials`);
+            sendFormLoginPage();
+          };
+
+          if (remainingBodyBytes > 0) {
+            pendingAuthPost = { chunks: [rawDataBuffer], finish: finishFormAuth };
+            return;
+          }
+          return finishFormAuth(rawDataBuffer);
         }
 
         // Check authorization
@@ -442,7 +529,7 @@ function connectionHandler(proxyConnection) {
         const authTypes = Array.isArray(serviceOptions.authType) ? serviceOptions.authType : [serviceOptions.authType];
         for (let i = 0; i < authTypes.length; i++) {
           const isLast = i === authTypes.length - 1;
-          authorized = checkAuthorization(authTypes[i].toLowerCase(), isLast);
+          authorized = checkAuthorization(String(authTypes[i]).toLowerCase(), isLast);
           if (authorized) {
             LOG.AUTH_GRANTED && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED] Authenticated`);
             break;
@@ -457,15 +544,41 @@ function connectionHandler(proxyConnection) {
 
       }
 
-      function checkAuthorization(authType, shouldSendFailResp) {
+      function sendFormLoginPage() {
+        const simplePass = typeof serviceOptions.authPassword !== "object" || serviceOptions.authPassword === null || Array.isArray(serviceOptions.authPassword);
+        const vars = {
+          config: proxyConfig,
+          serviceOptions: serviceOptions,
+          cookieMaxAge: serviceOptions.cookieMaxAge,
+          authCookie: escapeHtml(serviceOptions.authCookie),
+          hostname: escapeHtml(hostname),
+          ip: escapeHtml(realIp || ip),
+          simplePass: simplePass,
+        };
+        const authHtml = formatString(defaultAuthHtmlFile, vars);
+        proxyConnection.end(
+          `${httpVer} 401 Unauthorized\r\n` +
+          `Content-Type: text/html; charset=utf-8\r\n` +
+          `Content-Length: ${Buffer.byteLength(authHtml)}\r\n` +
+          `Connection: close\r\n` +
+          `Cache-Control: no-cache, no-store, must-revalidate\r\n` +
+          `Pragma: no-cache\r\n` +
+          `Expires: 0\r\n` +
+          `Service-Worker-Navigation-Preload: true\r\n` +
+          `Clear-Site-Data: "cache", "executionContexts"\r\n` +
+          `\r\n` +
+          `${authHtml}`);
+      }
 
-        const simplePass = typeof serviceOptions.authPassword !== "object";
+      function checkAuthorization(authType, shouldSendFailResp) {
 
         if (authType === "form" || authType === "cookies") {
           const cookies = parseCookies(getHeader(headers, "Cookie") || "");
           const authCookie = cookies[serviceOptions.authCookie];
           const session = authSessions.get(authCookie);
-          if (session && session.hostname === hostname && session.expiresAt > Date.now() && session.passwordConfig === JSON.stringify(serviceOptions.authPassword)) {
+          if (session && session.expiresAt <= Date.now()) {
+            authSessions.delete(authCookie);
+          } else if (session && session.hostname === hostname && session.passwordConfig === JSON.stringify(serviceOptions.authPassword)) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_GRANTED_COOKIE] Authorized via cookie`);
             // Remove cookie before sending to server
             delete cookies[serviceOptions.authCookie];
@@ -473,28 +586,8 @@ function connectionHandler(proxyConnection) {
             return true;
           }
           if (shouldSendFailResp) {
-            LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED_COOKIE] Unauthoried. Serving login page`);
-            const vars = {
-              config: proxyConfig,
-              serviceOptions: serviceOptions,
-              cookieMaxAge: serviceOptions.cookieMaxAge,
-              authCookie: serviceOptions.authCookie,
-              hostname,
-              ip: realIp || ip,
-              simplePass: simplePass,
-            };
-            const authHtml = formatString(defaultAuthHtmlFile, vars);
-            proxyConnection.write(
-              `${httpVer} 401 Unauthorized\r\n` +
-              `Content-Type: text/html\r\n` +
-              `Content-Length: ${authHtml.length}\r\n` +
-              `Cache-Control: no-cache, no-store, must-revalidate\r\n` +
-              `Pragma: no-cache\r\n` +
-              `Expires: 0\r\n` +
-              `Service-Worker-Navigation-Preload: true\r\n` +
-              `Clear-Site-Data: "cache", "executionContexts"\r\n` +
-              `\r\n`+
-              `${authHtml}`);
+            LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED_COOKIE] Unauthorized. Serving login page`);
+            sendFormLoginPage();
           }
           return false;
         }
@@ -511,10 +604,11 @@ function connectionHandler(proxyConnection) {
           }
           if (shouldSendFailResp) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED_WWW_AUTHENTICATE] Unauthorized`);
-            proxyConnection.write(
-              `${httpVer} 401 Unauthorized\r\n`+
-              `WWW-Authenticate: Basic\r\n`+
-              `Content-Length: 0\r\n`+
+            proxyConnection.end(
+              `${httpVer} 401 Unauthorized\r\n` +
+              `WWW-Authenticate: Basic\r\n` +
+              `Content-Length: 0\r\n` +
+              `Connection: close\r\n` +
               `Cache-Control: no-cache, no-store, must-revalidate\r\n` +
               `Pragma: no-cache\r\n` +
               `Expires: 0\r\n` +
@@ -534,7 +628,7 @@ function connectionHandler(proxyConnection) {
           }
           if (shouldSendFailResp) {
             LOG.AUTH_DEBUG && console.log(timestamp(), ipFormatted, '→', hostname, `[AUTH_DENIED_HEADER] Unauthorized. Missing header ${serviceOptions.customAuthHeader}`);
-            proxyConnection.write(`${httpVer} 401 Unauthorized\r\nContent-Length: 0\r\n\r\n`);
+            proxyConnection.end(`${httpVer} 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
           }
           return false;
         }
@@ -554,10 +648,10 @@ function connectionHandler(proxyConnection) {
           username = credential.slice(0, index);
           password = credential.slice(index + 1);
         }
-        if (typeof serviceOptions.authPassword === "string") return serviceOptions.authPassword === password;
-        if (Array.isArray(serviceOptions.authPassword)) return serviceOptions.authPassword.includes(password);
-        if (typeof serviceOptions.authPassword === 'object') {
-          return Object.hasOwn(serviceOptions.authPassword, username) && serviceOptions.authPassword[username] === password;
+        if (typeof serviceOptions.authPassword === "string") return timingSafeEqualString(password, serviceOptions.authPassword);
+        if (Array.isArray(serviceOptions.authPassword)) return serviceOptions.authPassword.some(expected => timingSafeEqualString(password, expected));
+        if (typeof serviceOptions.authPassword === 'object' && serviceOptions.authPassword !== null) {
+          return Object.hasOwn(serviceOptions.authPassword, username) && timingSafeEqualString(password, serviceOptions.authPassword[username]);
         }
         return false;
       }
@@ -565,7 +659,7 @@ function connectionHandler(proxyConnection) {
       // Is redirect
       if (serviceOptions.redirect) {
         LOG.CONNECTION_INFO && console.log(timestamp(), ipFormatted, '→', hostname, `[REQUEST_REDIRECTED] redirected to ${serviceOptions.redirect}`);
-        return proxyConnection.end(`${httpVer} 302 Found\r\nLocation: ${serviceOptions.redirect}\r\nConnection: close\r\n\r\n`);
+        return proxyConnection.end(`${httpVer} 302 Found\r\nLocation: ${serviceOptions.redirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       }
 
       // Modify headers
@@ -589,11 +683,11 @@ function connectionHandler(proxyConnection) {
       });
 
       // Is bypassed URI
-      // TODO: make this better
       const bypassOptions = serviceOptions.uriBypass?.[uri];
       if (bypassOptions) {
-        const bypassHeaders = objectDefaults(bypassOptions.headers, { "Content-Length": bypassOptions.data.length || 0, "Connection": "close" });
-        return proxyConnection.write(`${httpVer} ${bypassOptions.statusCode || 200} ${bypassOptions.statusMessage || ""}\r\n${Object.entries(bypassHeaders).map(i => `${i[0]}: ${i[1]}`).join("\r\n")}\r\n\r\n${bypassOptions.data || ""}`);
+        const bypassData = bypassOptions.data ?? "";
+        const bypassHeaders = objectDefaults(bypassOptions.headers || {}, { "Content-Length": Buffer.byteLength(bypassData), "Connection": "close" });
+        return proxyConnection.end(`${httpVer} ${bypassOptions.statusCode || 200} ${bypassOptions.statusMessage || ""}\r\n${Object.entries(bypassHeaders).map(i => `${i[0]}: ${i[1]}`).join("\r\n")}\r\n\r\n${bypassData}`);
       }
 
       // Reconstruct data
@@ -626,7 +720,7 @@ function connectionHandler(proxyConnection) {
         // Server events
         connectionToService.on("data", i => writeProxyConnection(i));
         connectionToService.on("close", closeProxyConnection);
-        connectionToService.on("end", i => closeProxyConnection);
+        connectionToService.on("end", () => closeProxyConnection());
         connectionToService.on("error", err => {
           LOG.CONNECTION_ERROR && console.error(timestamp(), "[SERVICE_CONNECTION_ERROR]", err);
           closeProxyConnection();
@@ -656,16 +750,17 @@ function connectionHandler(proxyConnection) {
     closeServerConnection(true);
     closeProxyConnection(true);
   }
-  function closeServerConnection(force = false) { if (connectionToService && !connectionToService.ended) force ? connectionToService.destroy() : connectionToService.end() }
-  function closeProxyConnection(force = false) { if (proxyConnection && !proxyConnection.ended) force ? proxyConnection.destroy() : proxyConnection.end() }
-  function writeServerConnection(data) { if (connectionToService && !connectionToService.ended) if (!connectionToService.write(data)) proxyConnection.pause() }
-  function writeProxyConnection(data) { if (proxyConnection && !proxyConnection.ended) if (!proxyConnection.write(data)) connectionToService.pause() }
+  function closeServerConnection(force = false) { if (connectionToService && !connectionToService.destroyed && !connectionToService.writableEnded) force ? connectionToService.destroy() : connectionToService.end() }
+  function closeProxyConnection(force = false) { if (proxyConnection && !proxyConnection.destroyed && !proxyConnection.writableEnded) force ? proxyConnection.destroy() : proxyConnection.end() }
+  function writeServerConnection(data) { if (connectionToService && !connectionToService.destroyed && !connectionToService.writableEnded) if (!connectionToService.write(data)) proxyConnection.pause() }
+  function writeProxyConnection(data) { if (proxyConnection && !proxyConnection.destroyed && !proxyConnection.writableEnded) if (!proxyConnection.write(data)) connectionToService.pause() }
 }
 
 function shutdownProxy() {
   LOG.PROXY_INFO && console.log(timestamp(), "[PROXY_SHUTDOWN] Shutting down proxy...");
-  proxyServer.close();
-  services.unwatch();
+  proxyServer?.close();
+  adminServerInstance?.close();
+  services.unwatch?.();
   fw.unwatchAll();
   LOG.PROXY_INFO && console.log(timestamp(), "[PROXY_SHUTDOWN] Stopped.");
   process.exit(0);

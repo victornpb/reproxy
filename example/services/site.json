@@ -3,7 +3,7 @@
     "serverHostname": "127.0.0.1",
     "serverPort": 80,
     "auth": false,
-    "authType": "cookie",
+    "authType": "cookies",
     "authPassword": "password",
     "useTls": false,
     "modifiedHeaders": { },

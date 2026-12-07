@@ -1,7 +1,10 @@
 {
-    "name": "reverse-proxy",
-    "version": "1.0.0",
-    "bin": {
-      "reverseproxy": "index.js"
-    }
+  "name": "reverse-proxy",
+  "version": "1.0.0",
+  "bin": {
+    "reverseproxy": "index.js"
+  },
+  "scripts": {
+    "test": "node --test"
   }
+}
