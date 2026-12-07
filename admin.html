@@ -473,8 +473,23 @@
       </aside>
       <main class="main">
 		<div v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</div>
+        <div v-if="!connected" class="advanced-panel" style="max-width: 520px; margin: 2rem auto;">
+          <h2 style="margin-top: 0;">Admin authentication required</h2>
+          <p class="help">Enter the <code>adminToken</code> from your <code>config.json</code> (or startup log) to load services and configuration.</p>
+          <form @submit.prevent="connectAdmin" autocomplete="off">
+            <label>
+              Admin Token:
+              <input type="password" v-model.trim="adminToken" placeholder="Paste adminToken from config.json" required>
+            </label>
+            <button type="submit" class="btn-primary">Connect</button>
+          </form>
+        </div>
+        <div v-else-if="view==='services'" style="max-width: 600px;">
+          <h2>Services</h2>
+          <p class="help">Select a service from the sidebar to edit it, or click <strong>New Service</strong> to add one.</p>
+        </div>
         <!-- Config -->
-        <template v-if="view==='config'">
+        <template v-if="connected && view==='config'">
 
           <div v-if="!advancedConfig">
             <form>
@@ -572,21 +587,21 @@
         </template>
 
         <!-- Whitelist -->
-        <form v-if="view==='whitelist'" @submit.prevent="saveWhitelist">
+        <form v-if="connected && view==='whitelist'" @submit.prevent="saveWhitelist">
           <h2>Whitelist</h2>
           <label>Content:<textarea rows="32" v-model="whitelist"></textarea></label>
           <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
         </form>
 
         <!-- Blacklist -->
-        <form v-if="view==='blacklist'" @submit.prevent="saveBlacklist">
+        <form v-if="connected && view==='blacklist'" @submit.prevent="saveBlacklist">
           <h2>Blacklist</h2>
           <label>Content:<textarea rows="32" v-model="blacklist"></textarea></label>
           <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
         </form>
 
         <!-- Service -->
-        <template v-if="view==='service'">
+        <template v-if="connected && view==='service'">
           <template v-if="!advancedService">
             <form>
               <h1 class="service-title">
@@ -834,6 +849,7 @@
 	          view: 'services',
 	          hostnames: '',
 	          adminToken: '',
+	          connected: false,
 	          
 	          config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '' },
 	          services: [],
@@ -860,7 +876,10 @@
 	      methods: {
 	        async connectAdmin() {
             const response = await this.loadServices();
-            if (response) await this.loadConfig();
+            if (response) {
+              this.connected = true;
+              await this.loadConfig();
+            }
           },
 	        async apiFetch(url, options = {}) {
 	          this.errorMessage = '';
@@ -868,6 +887,7 @@
 	            const headers = new Headers(options.headers || {});
 	            if (this.adminToken) headers.set('Authorization', `Bearer ${this.adminToken}`);
 	            const response = await fetch(url, { ...options, headers });
+	            if (response.status === 401) this.connected = false;
 	            if (!response.ok) {
 	              const body = await response.json().catch(() => ({}));
 	              this.errorMessage = body.error || `Request failed with status ${response.status}`;
