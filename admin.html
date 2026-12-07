@@ -438,15 +438,14 @@
   <!-- admin-template -->
   <div>
 	    <header class="toolbar">
-	      <button @click="toggleSidebar">☰</button>
+	      <button v-if="connected" @click="toggleSidebar">☰</button>
 	      <div>Reverse Proxy</div>
-	      <form @submit.prevent="connectAdmin" autocomplete="off" style="margin-left:auto; display:flex; align-items:center; gap:0.5rem;">
-	        <input type="password" v-model.trim="adminToken" aria-label="Admin token" placeholder="Admin token" style="width:220px; padding:0.5rem;" required>
-          <button type="submit">Connect</button>
-	      </form>
+	      <div v-if="connected" style="margin-left:auto; display:flex; align-items:center; gap:0.5rem;">
+	        <button type="button" @click="logout" style="font-size:0.85rem; padding:0.4rem 0.75rem;">Sign Out</button>
+	      </div>
 	    </header>
     <div class="container">
-      <aside class="sidebar" :class="{ collapsed: isSidebarCollapsed, open: isSidebarOpen }">
+      <aside v-if="connected" class="sidebar" :class="{ collapsed: isSidebarCollapsed, open: isSidebarOpen }">
         <div class="sidebar-section" @click="editConfig">Global Config</div>
         <div class="sidebar-section" @click="editWhitelist">Whitelist</div>
         <div class="sidebar-section" @click="editBlacklist">Blacklist</div>
@@ -473,18 +472,19 @@
       </aside>
       <main class="main">
 		<div v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</div>
-        <div v-if="!connected" class="advanced-panel" style="max-width: 520px; margin: 2rem auto;">
-          <h2 style="margin-top: 0;">Admin authentication required</h2>
-          <p class="help">Enter the <code>adminToken</code> from your <code>config.json</code> (or startup log) to load services and configuration.</p>
-          <form @submit.prevent="connectAdmin" autocomplete="off">
+        <div v-if="authChecked && !connected" class="advanced-panel" style="max-width: 420px; margin: 3rem auto;">
+          <h2 style="margin-top: 0;">Sign in</h2>
+          <p class="help">Enter your admin password to manage services and proxy settings.</p>
+          <form @submit.prevent="login">
+            <input type="text" name="username" value="admin" autocomplete="username" readonly style="display:none;">
             <label>
-              Admin Token:
-              <input type="password" v-model.trim="adminToken" placeholder="Paste adminToken from config.json" required>
+              Password:
+              <input type="password" name="password" v-model="loginPassword" autocomplete="current-password" placeholder="Admin password" required autofocus>
             </label>
-            <button type="submit" class="btn-primary">Connect</button>
+            <button type="submit" class="btn-primary" style="width: 100%;">Sign In</button>
           </form>
         </div>
-        <div v-else-if="view==='services'" style="max-width: 600px;">
+        <div v-else-if="connected && view==='services'" style="max-width: 600px;">
           <h2>Services</h2>
           <p class="help">Select a service from the sidebar to edit it, or click <strong>New Service</strong> to add one.</p>
         </div>
@@ -503,10 +503,10 @@
                 <label class="row">Enabled <input type="checkbox" class="vt-toggle" :checked="Boolean(config.adminPort)" @change="config.adminPort = $event.target.checked ? (config.adminPort || 3001) : null"></label>
                 <label>Admin Port: <input type="number" min="1" max="65535" v-model.number="config.adminPort"></label>
 	                <label>Admin Hostname: <input type="text" v-model="config.adminHostname" placeholder="127.0.0.1"></label>
-	                <label>Admin Token: <input type="password" v-model="config.adminToken" placeholder="32–256 chars (auto-generated on startup if unset)"></label>
+	                <label>Admin Password: <input type="password" v-model="adminPasswordInput" autocomplete="new-password" placeholder="8–256 characters"></label>
 	                <small>
 	                  The port on which this admin interface will be available. Leaving this empty will disable this admin interface.<br>
-	                  The admin interface always binds to a loopback address (<code>127.0.0.1</code> or <code>::1</code>) and requires a 32–256 character bearer token. If unset in <code>config.json</code>, a secure random token is auto-generated on startup.<br>
+	                  The admin interface always binds to a loopback address (<code>127.0.0.1</code> or <code>::1</code>) and requires an 8–256 character password (<code>adminPassword</code> or legacy <code>adminToken</code>). If unset in <code>config.json</code>, a random password is generated on startup.<br>
 	                  If you turn this off, you can still manage the reverse proxy editing the config files.<br>
 	                  (Requires restart)
 	                </small>
@@ -848,8 +848,10 @@
 	          isSidebarOpen: false,
 	          view: 'services',
 	          hostnames: '',
-	          adminToken: '',
+	          loginPassword: '',
+	          adminPasswordInput: '',
 	          connected: false,
+	          authChecked: false,
 	          
 	          config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '' },
 	          services: [],
@@ -873,21 +875,67 @@
           errorMessage: ''
         };
       },
+      async mounted() {
+        await this.checkSession();
+      },
 	      methods: {
-	        async connectAdmin() {
-            const response = await this.loadServices();
-            if (response) {
-              this.connected = true;
-              await this.loadConfig();
-            }
-          },
+	        async checkSession() {
+	          try {
+	            const response = await fetch('/api/session', { credentials: 'same-origin' });
+	            if (response.ok) {
+	              this.connected = true;
+	              await this.loadServices();
+	              await this.loadConfig();
+	            }
+	          } catch {}
+	          this.authChecked = true;
+	        },
+	        async login() {
+	          this.errorMessage = '';
+	          try {
+	            const response = await fetch('/api/login', {
+	              method: 'POST',
+	              credentials: 'same-origin',
+	              headers: { 'Content-Type': 'application/json' },
+	              body: JSON.stringify({ password: this.loginPassword }),
+	            });
+	            if (!response.ok) {
+	              const body = await response.json().catch(() => ({}));
+	              this.errorMessage = body.error || `Sign in failed (${response.status})`;
+	              return;
+	            }
+	            this.loginPassword = '';
+	            this.connected = true;
+	            await this.loadServices();
+	            await this.loadConfig();
+	          } catch (error) {
+	            this.errorMessage = error.message || 'Sign in failed';
+	          }
+	        },
+	        async logout() {
+	          try {
+	            await fetch('/api/logout', {
+	              method: 'POST',
+	              credentials: 'same-origin',
+	              headers: { 'Content-Type': 'application/json' },
+	              body: '{}',
+	            });
+	          } catch {}
+	          this.connected = false;
+	          this.services = [];
+	          this.view = 'services';
+	          this.errorMessage = '';
+	        },
 	        async apiFetch(url, options = {}) {
 	          this.errorMessage = '';
 	          try {
 	            const headers = new Headers(options.headers || {});
-	            if (this.adminToken) headers.set('Authorization', `Bearer ${this.adminToken}`);
-	            const response = await fetch(url, { ...options, headers });
-	            if (response.status === 401) this.connected = false;
+	            const response = await fetch(url, { credentials: 'same-origin', ...options, headers });
+	            if (response.status === 401) {
+	              this.connected = false;
+	              this.errorMessage = 'Session expired. Please sign in again.';
+	              return null;
+	            }
 	            if (!response.ok) {
 	              const body = await response.json().catch(() => ({}));
 	              this.errorMessage = body.error || `Request failed with status ${response.status}`;
@@ -909,6 +957,7 @@
 	          if (!res) return;
 	          const d = await res.json();
 	          this.config = d;
+	          this.adminPasswordInput = d.adminPassword || d.adminToken || '';
 	          this.configJson = JSON.stringify(d, null, 2);
 	          this.proxyOptionsJson = JSON.stringify(d.additionalProxyServerOptions || {}, null, 2);
         },
@@ -932,6 +981,10 @@
 	                ...this.config,
 	                additionalProxyServerOptions: JSON.parse(this.proxyOptionsJson)
 	              };
+	              if (this.adminPasswordInput) {
+	                body.adminPassword = this.adminPasswordInput;
+	                delete body.adminToken;
+	              }
 	            } catch {
 	              this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
 	              return;
@@ -951,6 +1004,7 @@
 		  if (this.advancedConfig) {
 			try {
 			  this.config = JSON.parse(this.configJson);
+			  this.adminPasswordInput = this.config.adminPassword || this.config.adminToken || '';
 			  this.proxyOptionsJson = JSON.stringify(this.config.additionalProxyServerOptions || {}, null, 2);
 			  this.advancedConfig = false;
 			} catch {
@@ -960,6 +1014,10 @@
 		  }
 		  try {
 			this.config.additionalProxyServerOptions = JSON.parse(this.proxyOptionsJson);
+			if (this.adminPasswordInput) {
+			  this.config.adminPassword = this.adminPasswordInput;
+			  delete this.config.adminToken;
+			}
 			this.configJson = JSON.stringify(this.config, null, 2);
 			this.advancedConfig = true;
 		  } catch {

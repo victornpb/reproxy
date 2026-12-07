@@ -4,7 +4,7 @@ const { promises: fs, constants } = require('fs');
 const { compile } = require('@vue/compiler-dom');
 const path = require('path');
 const { URL } = require('url');
-const { parseTxtFile, validateIpList } = require('./utils');
+const { parseTxtFile, validateIpList, parseCookies } = require('./utils');
 
 const CLI_PATH = path.resolve(__dirname);
 
@@ -13,7 +13,53 @@ const VUE_RUNTIME = require.resolve('vue/dist/vue.runtime.esm-browser.prod.js');
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
 const ADMIN_AUTH_MAX_FAILURES = 10;
 const ADMIN_AUTH_LOCKOUT_MS = 5 * 60 * 1000;
+const ADMIN_SESSION_COOKIE = 'reproxy_admin_session';
+const ADMIN_SESSION_TTL_SEC = 7 * 24 * 60 * 60;
+const MAX_ADMIN_SESSIONS = 1000;
 const adminAuthFailures = new Map();
+const adminSessions = new Map();
+
+function hashSecret(secret) {
+  return crypto.createHash('sha256').update(String(secret)).digest('hex');
+}
+
+function pruneAdminSessions(now = Date.now()) {
+  for (const [id, session] of adminSessions.entries()) {
+    if (session.expiresAt <= now) adminSessions.delete(id);
+  }
+  while (adminSessions.size >= MAX_ADMIN_SESSIONS) {
+    const oldest = adminSessions.keys().next().value;
+    if (oldest === undefined) break;
+    adminSessions.delete(oldest);
+  }
+}
+
+function createAdminSession(secret) {
+  pruneAdminSessions();
+  const id = crypto.randomBytes(32).toString('base64url');
+  adminSessions.set(id, {
+    secretHash: hashSecret(secret),
+    expiresAt: Date.now() + ADMIN_SESSION_TTL_SEC * 1000,
+  });
+  return id;
+}
+
+function hasValidAdminSession(req, secret) {
+  const cookies = parseCookies(req.headers.cookie || '');
+  const id = cookies[ADMIN_SESSION_COOKIE];
+  if (!id) return { valid: false, attempted: false };
+  const session = adminSessions.get(id);
+  if (!session) return { valid: false, attempted: true };
+  if (session.expiresAt <= Date.now()) {
+    adminSessions.delete(id);
+    return { valid: false, attempted: false };
+  }
+  if (session.secretHash !== hashSecret(secret)) {
+    adminSessions.delete(id);
+    return { valid: false, attempted: true };
+  }
+  return { valid: true, attempted: true, id };
+}
 
 function getAdminLockoutMs(ip, now = Date.now()) {
   const entry = adminAuthFailures.get(ip);
@@ -116,21 +162,24 @@ function normalizeStartOptions(portOrOptions, maybeOptions) {
   const hostname = !rawHost || rawHost === 'localhost' ? '127.0.0.1' : rawHost;
   if (!['127.0.0.1', '::1'].includes(hostname)) throw new Error('Admin must bind to a loopback address');
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid admin port');
-  if (typeof input.token !== 'string' || input.token.length < 32 || input.token.length > 256 ||
-      !/^[A-Za-z0-9._~+/-]+=*$/.test(input.token) || input.token.trim() !== input.token) {
-    throw new Error('Admin requires a bearer token of 32 to 256 characters');
+  const secret = input.password !== undefined && input.password !== null && input.password !== ''
+    ? input.password
+    : input.token;
+  if (typeof secret !== 'string' || secret.length < 8 || secret.length > 256 ||
+      /[\x00-\x1f\x7f]/.test(secret) || !secret.trim()) {
+    throw new Error('Admin requires a password or token of 8 to 256 characters');
   }
   const externalOrigin = input.origin ? new URL(input.origin) : null;
   if (externalOrigin && (externalOrigin.protocol !== 'https:' || externalOrigin.username || externalOrigin.password ||
       externalOrigin.pathname !== '/' || externalOrigin.search || externalOrigin.hash)) {
     throw new Error('Admin external origin must be an HTTPS origin');
   }
-  return { port, hostname, token: input.token, externalOrigin };
+  return { port, hostname, token: secret, externalOrigin };
 }
 
-async function ensureAdminToken(configuredToken) {
-  if (configuredToken !== undefined && configuredToken !== null && configuredToken !== '') {
-    return { token: configuredToken, generated: false, persisted: false };
+async function ensureAdminToken(configuredSecret) {
+  if (configuredSecret !== undefined && configuredSecret !== null && configuredSecret !== '') {
+    return { token: configuredSecret, generated: false, persisted: false };
   }
   const token = crypto.randomBytes(32).toString('base64url');
   let persisted = false;
@@ -138,7 +187,7 @@ async function ensureAdminToken(configuredToken) {
     const configFile = getConfigFile();
     const cfg = JSON.parse(await readManagedFile(configFile));
     if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
-      cfg.adminToken = token;
+      cfg.adminPassword = token;
       await writeManagedFile(configFile, JSON.stringify(cfg, null, 2));
       persisted = true;
     }
@@ -403,7 +452,11 @@ on('PUT', '/api/config', async (req, res) => {
     }
     validateIpList(cfg.trustedProxyIps ?? []);
     if (cfg.adminPort) normalizeStartOptions({
-      port: cfg.adminPort, hostname: cfg.adminHostname, token: cfg.adminToken, origin: cfg.adminOrigin,
+      port: cfg.adminPort,
+      hostname: cfg.adminHostname,
+      password: cfg.adminPassword,
+      token: cfg.adminToken,
+      origin: cfg.adminOrigin,
     });
     // Validate managed access list paths before publishing configuration.
     if (cfg.whitelist) {
@@ -500,20 +553,6 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       return res.end(asset.body);
     }
 
-    if (u.pathname.startsWith('/api/')) {
-      const clientIp = req.socket.remoteAddress || 'unknown';
-      if (!hasValidAdminToken(req, options.token)) {
-        const lockoutMs = getAdminLockoutMs(clientIp) || recordAdminAuthFailure(clientIp);
-        if (lockoutMs > 0) {
-          res.setHeader('Retry-After', String(Math.max(1, Math.ceil(lockoutMs / 1000))));
-          return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
-        }
-        res.setHeader('WWW-Authenticate', 'Bearer realm="reverse-proxy-admin"');
-        return jsonResponse(res, 401, { error: 'Unauthorized' });
-      }
-      adminAuthFailures.delete(clientIp);
-    }
-
     if (u.pathname.startsWith('/api/') && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
       if (req.headers.origin && req.headers.origin !== origin) {
         return jsonResponse(res, 403, { error: 'Cross-origin request denied' });
@@ -523,6 +562,68 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
         if (contentType !== 'application/json') {
           return jsonResponse(res, 415, { error: 'Content-Type must be application/json' });
         }
+      }
+    }
+
+    if (u.pathname === '/api/login' && req.method === 'POST') {
+      const clientIp = req.socket.remoteAddress || 'unknown';
+      const lockoutMs = getAdminLockoutMs(clientIp);
+      if (lockoutMs > 0) {
+        res.setHeader('Retry-After', String(Math.max(1, Math.ceil(lockoutMs / 1000))));
+        return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
+      }
+      parseBody(req, 4096).then(body => {
+        const provided = body?.password ?? body?.token ?? '';
+        if (typeof provided !== 'string' || !provided || !timingSafeMatch(provided, options.token)) {
+          const remaining = recordAdminAuthFailure(clientIp);
+          if (remaining > 0) {
+            res.setHeader('Retry-After', String(Math.max(1, Math.ceil(remaining / 1000))));
+            return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
+          }
+          return jsonResponse(res, 401, { error: 'Invalid password' });
+        }
+        adminAuthFailures.delete(clientIp);
+        const sessionId = createAdminSession(options.token);
+        const secure = origin.startsWith('https://') || req.socket.encrypted ? '; Secure' : '';
+        res.setHeader('Set-Cookie', `${ADMIN_SESSION_COOKIE}=${sessionId}; Path=/; Max-Age=${ADMIN_SESSION_TTL_SEC}; HttpOnly; SameSite=Strict${secure}`);
+        return jsonResponse(res, 200, { authenticated: true });
+      }).catch(err => {
+        return jsonResponse(res, err.statusCode || 400, { error: err.message || 'Invalid JSON' });
+      });
+      return;
+    }
+
+    if (u.pathname === '/api/logout' && req.method === 'POST') {
+      const cookies = parseCookies(req.headers.cookie || '');
+      if (cookies[ADMIN_SESSION_COOKIE]) adminSessions.delete(cookies[ADMIN_SESSION_COOKIE]);
+      const secure = origin.startsWith('https://') || req.socket.encrypted ? '; Secure' : '';
+      res.setHeader('Set-Cookie', `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
+      return jsonResponse(res, 200, { authenticated: false });
+    }
+
+    if (u.pathname.startsWith('/api/')) {
+      const clientIp = req.socket.remoteAddress || 'unknown';
+      const hasBearerHeader = Boolean(req.headers.authorization);
+      const bearerOk = hasBearerHeader && hasValidAdminToken(req, options.token);
+      const session = bearerOk ? { valid: false, attempted: false } : hasValidAdminSession(req, options.token);
+      const authenticated = bearerOk || session.valid;
+      if (!authenticated) {
+        if (session.attempted) {
+          const secure = origin.startsWith('https://') || req.socket.encrypted ? '; Secure' : '';
+          res.setHeader('Set-Cookie', `${ADMIN_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${secure}`);
+        }
+        const attempted = hasBearerHeader || (session.attempted && u.pathname !== '/api/session');
+        const lockoutMs = getAdminLockoutMs(clientIp) || (attempted ? recordAdminAuthFailure(clientIp) : 0);
+        if (lockoutMs > 0) {
+          res.setHeader('Retry-After', String(Math.max(1, Math.ceil(lockoutMs / 1000))));
+          return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
+        }
+        res.setHeader('WWW-Authenticate', 'Bearer realm="reverse-proxy-admin"');
+        return jsonResponse(res, 401, { error: 'Unauthorized' });
+      }
+      adminAuthFailures.delete(clientIp);
+      if (u.pathname === '/api/session' && req.method === 'GET') {
+        return jsonResponse(res, 200, { authenticated: true });
       }
     }
 

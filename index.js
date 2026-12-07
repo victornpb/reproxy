@@ -206,21 +206,24 @@ function main() {
     startProxy();
     // Start admin server
     if (proxyConfig.adminPort) {
-      adminServer.ensureAdminToken(proxyConfig.adminToken).then(({ token, generated, persisted }) => {
+      const configuredAdminSecret = (proxyConfig.adminPassword !== undefined && proxyConfig.adminPassword !== null && proxyConfig.adminPassword !== "")
+        ? proxyConfig.adminPassword
+        : proxyConfig.adminToken;
+      adminServer.ensureAdminToken(configuredAdminSecret).then(({ token, generated, persisted }) => {
         if (generated) {
-          proxyConfig.adminToken = token;
+          proxyConfig.adminPassword = token;
           console.log(
             timestamp(),
             persisted
-              ? "[ADMIN_SERVER] No adminToken configured; generated a 256-bit token and saved it to config.json."
-              : "[ADMIN_SERVER] No adminToken configured; generated a temporary 256-bit token for this session (could not save to config.json)."
+              ? "[ADMIN_SERVER] No adminPassword configured; generated a random password and saved it to config.json."
+              : "[ADMIN_SERVER] No adminPassword configured; generated a temporary password for this session (could not save to config.json)."
           );
-          console.log(timestamp(), "[ADMIN_SERVER] Admin token:", token);
+          console.log(timestamp(), "[ADMIN_SERVER] Admin password:", token);
         }
         return adminServer.startServer({
           port: proxyConfig.adminPort,
           hostname: proxyConfig.adminHostname,
-          token,
+          password: token,
           origin: proxyConfig.adminOrigin,
         });
       }).then(server => {

@@ -463,12 +463,13 @@ test('existing installation without adminToken auto-generates and enforces a sec
   assert.equal(unauthRes.status, 401);
 
   const updatedConfig = JSON.parse(fs.readFileSync(configFile, 'utf8'));
-  assert.equal(typeof updatedConfig.adminToken, 'string');
-  assert.ok(updatedConfig.adminToken.length >= 32);
-  assert.match(stdout, new RegExp(updatedConfig.adminToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  const secret = updatedConfig.adminPassword || updatedConfig.adminToken;
+  assert.equal(typeof secret, 'string');
+  assert.ok(secret.length >= 32);
+  assert.match(stdout, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   const authRes = await fetch(`${adminUrl}/api/services`, {
-    headers: { Authorization: `Bearer ${updatedConfig.adminToken}` },
+    headers: { Authorization: `Bearer ${secret}` },
   });
   assert.equal(authRes.status, 200);
 });

@@ -26,15 +26,15 @@ test('legacy admin config compatibility keeps token requirement intact', async (
   assert.ok(provisioned.token.length >= 32);
 
   const saved = JSON.parse(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf8'));
-  assert.equal(saved.adminToken, provisioned.token);
+  assert.equal(saved.adminPassword, provisioned.token);
 
-  // Re-running with the persisted token does not overwrite or regenerate
-  const reused = await ensureAdminToken(saved.adminToken);
+  // Re-running with the persisted password does not overwrite or regenerate
+  const reused = await ensureAdminToken(saved.adminPassword);
   assert.equal(reused.generated, false);
   assert.equal(reused.token, provisioned.token);
 
-  // String port and empty hostname from older configs work when paired with a valid token
-  const server = await startServer({ port: '0', hostname: '', token: provisioned.token });
+  // String port, empty hostname, and normal human passwords (>= 8 chars) work
+  const server = await startServer({ port: '0', hostname: '', password: 'my home pass!' });
   await new Promise(resolve => server.close(resolve));
 });
 
@@ -57,7 +57,8 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
 
   process.chdir(tmpDir);
   const token = 'test-only-admin-token-fixture-000000';
-  await assert.rejects(startServer({ port: 0 }), /requires a bearer token/);
+  await assert.rejects(startServer({ port: 0 }), /requires a password or token/);
+  await assert.rejects(startServer({ port: 0, password: 'short' }), /requires a password or token/);
   await assert.rejects(startServer({ port: 0, hostname: '0.0.0.0', token }), /loopback/);
   const server = await startServer({ port: 0, hostname: '127.0.0.1', token, origin: 'https://admin.example.test' });
   const { port } = server.address();
@@ -99,9 +100,39 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   assert.equal(runtime.status, 200);
   await runtime.arrayBuffer();
 
-  // Unauthorized without bearer token
-  let res = await fetch(`${baseUrl}/api/services`);
+  // Unauthorized without bearer token or session cookie (does not lock out on its own)
+  let res = await fetch(`${baseUrl}/api/session`);
   assert.equal(res.status, 401);
+  res = await fetch(`${baseUrl}/api/services`);
+  assert.equal(res.status, 401);
+
+  // Password login sets HttpOnly SameSite=Strict session cookie and authenticates API calls
+  res = await fetch(`${baseUrl}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: token }),
+  });
+  assert.equal(res.status, 200);
+  const setCookie = res.headers.get('set-cookie') || '';
+  assert.match(setCookie, /reproxy_admin_session=[^;]+;.*HttpOnly; SameSite=Strict/);
+  const sessionCookie = setCookie.split(';', 1)[0];
+
+  res = await fetch(`${baseUrl}/api/session`, { headers: { Cookie: sessionCookie } });
+  assert.equal(res.status, 200);
+
+  res = await fetch(`${baseUrl}/api/services`, { headers: { Cookie: sessionCookie } });
+  assert.equal(res.status, 200);
+
+  // Logout invalidates the session (requires JSON content type like other POST endpoints)
+  res = await fetch(`${baseUrl}/api/logout`, {
+    method: 'POST',
+    headers: { Cookie: sessionCookie, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(res.status, 200);
+  res = await fetch(`${baseUrl}/api/session`, { headers: { Cookie: sessionCookie } });
+  assert.equal(res.status, 401);
+  assert.match(res.headers.get('set-cookie') || '', /reproxy_admin_session=;.*Max-Age=0/);
 
   // List services gracefully skips malformed broken.json and returns _defaults
   res = await fetch(`${baseUrl}/api/services`, { headers: authHeaders });
@@ -225,7 +256,17 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   const statuses = (await Promise.all([create(), create()])).map(response => response.status);
   assert.deepEqual(statuses.sort(), [201, 400]);
 
-  for (let i = 0; i < 10; i++) await fetch(`${baseUrl}/api/config`);
-  assert.equal((await fetch(`${baseUrl}/api/config`)).status, 429);
+  for (let i = 0; i < 10; i++) {
+    await fetch(`${baseUrl}/api/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong-password' }),
+    });
+  }
+  assert.equal((await fetch(`${baseUrl}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'wrong-password' }),
+  })).status, 429);
   assert.equal((await fetch(`${baseUrl}/api/config`, { headers: authHeaders })).status, 200);
 });
