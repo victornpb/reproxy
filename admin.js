@@ -8,6 +8,33 @@ const CLI_PATH = path.resolve(__dirname);
 
 const ADMIN_HTML = path.join(CLI_PATH, 'admin.html');
 const DEFAULT_BODY_LIMIT = 1024 * 1024;
+const ADMIN_AUTH_MAX_FAILURES = 10;
+const ADMIN_AUTH_LOCKOUT_MS = 5 * 60 * 1000;
+const adminAuthFailures = new Map();
+
+function getAdminLockoutMs(ip, now = Date.now()) {
+  const entry = adminAuthFailures.get(ip);
+  if (!entry) return 0;
+  if (entry.lockoutUntil > now) return entry.lockoutUntil - now;
+  if (now - entry.windowStart > ADMIN_AUTH_LOCKOUT_MS) adminAuthFailures.delete(ip);
+  return 0;
+}
+
+function recordAdminAuthFailure(ip, now = Date.now()) {
+  if (adminAuthFailures.size >= 1000) {
+    for (const [k, v] of adminAuthFailures.entries()) {
+      if (v.lockoutUntil <= now && now - v.windowStart > ADMIN_AUTH_LOCKOUT_MS) adminAuthFailures.delete(k);
+    }
+  }
+  let entry = adminAuthFailures.get(ip);
+  if (!entry || now - entry.windowStart > ADMIN_AUTH_LOCKOUT_MS) {
+    entry = { count: 0, windowStart: now, lockoutUntil: 0 };
+  }
+  entry.count += 1;
+  if (entry.count >= ADMIN_AUTH_MAX_FAILURES) entry.lockoutUntil = now + ADMIN_AUTH_LOCKOUT_MS;
+  adminAuthFailures.set(ip, entry);
+  return entry.lockoutUntil > now ? entry.lockoutUntil - now : 0;
+}
 
 function getCurrentDir() {
   return process.cwd();
@@ -137,6 +164,8 @@ on('GET', '/', async (req, res) => {
       'Content-Type': 'text/html',
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
     });
     res.end(content);
   } catch {
@@ -402,13 +431,37 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       return jsonResponse(res, 400, { error: 'Invalid request URL' });
     }
 
-    if (u.pathname.startsWith('/api/') && options.token && !hasValidAdminToken(req, options.token)) {
-      res.writeHead(401, {
-        'Content-Type': 'application/json',
-        'WWW-Authenticate': 'Bearer realm="reverse-proxy-admin"',
-        'Cache-Control': 'no-store',
-      });
-      return res.end(JSON.stringify({ error: 'Unauthorized' }, null, 2));
+    if (u.pathname.startsWith('/api/') && options.token) {
+      const clientIp = req.socket.remoteAddress || 'unknown';
+      const lockoutMs = getAdminLockoutMs(clientIp);
+      if (lockoutMs > 0) {
+        const retryAfter = Math.max(1, Math.ceil(lockoutMs / 1000));
+        res.writeHead(429, {
+          'Content-Type': 'application/json',
+          'Retry-After': String(retryAfter),
+          'Cache-Control': 'no-store',
+        });
+        return res.end(JSON.stringify({ error: 'Too many failed authentication attempts' }, null, 2));
+      }
+      if (!hasValidAdminToken(req, options.token)) {
+        const remaining = recordAdminAuthFailure(clientIp);
+        if (remaining > 0) {
+          const retryAfter = Math.max(1, Math.ceil(remaining / 1000));
+          res.writeHead(429, {
+            'Content-Type': 'application/json',
+            'Retry-After': String(retryAfter),
+            'Cache-Control': 'no-store',
+          });
+          return res.end(JSON.stringify({ error: 'Too many failed authentication attempts' }, null, 2));
+        }
+        res.writeHead(401, {
+          'Content-Type': 'application/json',
+          'WWW-Authenticate': 'Bearer realm="reverse-proxy-admin"',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(JSON.stringify({ error: 'Unauthorized' }, null, 2));
+      }
+      adminAuthFailures.delete(clientIp);
     }
 
     if (u.pathname.startsWith('/api/') && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
@@ -443,6 +496,9 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
       else res.end();
     });
   });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(options.port, options.hostname, () => resolve(server));

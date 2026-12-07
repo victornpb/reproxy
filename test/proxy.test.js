@@ -62,6 +62,9 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     hostname: '127.0.0.1',
     tls: false,
     adminPort: null,
+    headerTimeoutMs: 300,
+    authMaxFailures: 3,
+    authLockoutMs: 60000,
     logLevel: 0,
   }, null, 2));
 
@@ -189,15 +192,34 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   resp = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: disabled.local\r\n\r\n');
   assert.equal(resp, '');
 
-  // 5. Security: Transfer-Encoding returns 501, duplicate headers & pipelining drop connection
+  // 5. Security: Transfer-Encoding returns 501, duplicate/malformed/bare-LF headers, absolute-URI & pipelining drop connection
   resp = await rawRequest(proxyPort, 'POST / HTTP/1.1\r\nHost: public.local\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n');
   assert.match(resp, /^HTTP\/1\.1 501 Not Implemented/);
 
   resp = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: public.local\r\nHost: evil.local\r\n\r\n');
   assert.equal(resp, '');
 
+  resp = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: public.local\r\nX-Foo: bar\nTransfer-Encoding: chunked\r\n\r\n');
+  assert.equal(resp, '');
+
+  resp = await rawRequest(proxyPort, 'GET http://evil.example/ HTTP/1.1\r\nHost: public.local\r\n\r\n');
+  assert.equal(resp, '');
+
   resp = await rawRequest(proxyPort, 'GET /a HTTP/1.1\r\nHost: public.local\r\n\r\nGET /b HTTP/1.1\r\nHost: public.local\r\n\r\n');
   assert.equal(resp, '');
+
+  // 5b. Hop-by-hop headers (Upgrade / h2c / Connection-listed headers) are stripped before upstream
+  resp = await rawRequest(proxyPort, 'GET /hello HTTP/1.1\r\nHost: public.local\r\nConnection: Upgrade, X-Hop-Secret\r\nUpgrade: h2c\r\nX-Hop-Secret: dropme\r\n\r\n');
+  assert.match(resp, /^HTTP\/1\.1 200 OK/);
+  payload = JSON.parse(resp.split('\r\n\r\n')[1]);
+  assert.equal(payload.headers.upgrade, undefined);
+  assert.equal(payload.headers['x-hop-secret'], undefined);
+
+  // 5c. Slowloris header timeout disconnects stalled client
+  const slowStart = Date.now();
+  resp = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: public.local\r\n');
+  assert.equal(resp, '');
+  assert.ok(Date.now() - slowStart < 2000, 'Slowloris connection should time out promptly');
 
   // 6. Basic auth: 401 then 200 with Authorization header stripped
   resp = await rawRequest(proxyPort, 'GET /secret HTTP/1.1\r\nHost: basic.local\r\n\r\n');
@@ -219,6 +241,8 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   // 8. Form/cookie auth with split-packet POST body & opaque HttpOnly session
   resp = await rawRequest(proxyPort, 'GET /private HTTP/1.1\r\nHost: form.local\r\n\r\n');
   assert.match(resp, /^HTTP\/1\.1 401 Unauthorized/);
+  assert.match(resp, /X-Frame-Options: DENY/);
+  assert.match(resp, /X-Content-Type-Options: nosniff/);
   assert.match(resp, /const simplePass = true;/); // array of passwords => simplePass=true
   assert.doesNotMatch(resp, /github\.com|HTTP-Reverse-Proxy/i);
 
@@ -248,4 +272,13 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   // Verify proxy is still alive afterwards!
   resp = await rawRequest(proxyPort, 'GET /health HTTP/1.1\r\nHost: public.local\r\n\r\n');
   assert.match(resp, /^HTTP\/1\.1 200 OK/);
+
+  // 10. Auth brute-force rate limiting (authMaxFailures=3) returns 429
+  for (let i = 0; i < 3; i++) {
+    resp = await rawRequest(proxyPort, 'GET /api HTTP/1.1\r\nHost: header.local\r\nX-Proxy-Auth: wrong\r\n\r\n');
+    assert.match(resp, /^HTTP\/1\.1 401 Unauthorized/);
+  }
+  resp = await rawRequest(proxyPort, 'GET /api HTTP/1.1\r\nHost: header.local\r\nX-Proxy-Auth: token123\r\n\r\n');
+  assert.match(resp, /^HTTP\/1\.1 429 Too Many Requests/);
+  assert.match(resp, /Retry-After:/);
 });

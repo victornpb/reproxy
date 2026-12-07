@@ -1,10 +1,11 @@
 const fs = require("fs");
 const path = require("path");
 
-const headersRegex = /^(.*?): ?(.*)$/m; // Host: localhost
+// Strict RFC 9110 header name token and value (no control chars, no CR/LF, no whitespace before ':')
+const headersRegex = /^([!#$%&'*+\-.^_`|~0-9A-Za-z]+):[ \t]*([^\x00-\x08\x0a-\x1f\x7f]*)$/; // Host: localhost
 
-// Regex
-const requestLineRegex = /^(.*) (.*) (HTTP\/\d*\.\d*)$/im; // GET /hello/world HTTP/1.1
+// Strict HTTP/1.x request line: uppercase method token, origin-form URI without control chars/whitespace, HTTP/1.0 or HTTP/1.1
+const requestLineRegex = /^([A-Z]{1,16}) (\/[^\s\x00-\x1f\x7f]*) (HTTP\/1\.[01])$/; // GET /hello/world HTTP/1.1
 const hostnameRegex = /^([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*|\[[0-9a-fA-F:]+\])(?::\d+)?$/; // localhost or [::1] (excludes port)
 
 function splitOnce(input, delimiter) {
@@ -95,12 +96,13 @@ function getHeaders(splitHeaders) {
   const names = new Set();
   for (let i = 0; i < splitHeaders.length; i++) {
     const header = splitHeaders[i];
+    if (!header || /[\r\n\x00]/.test(header)) return null;
     const m = header.match(headersRegex);
-    if (!m) continue;
+    if (!m) return null;
     const name = m[1].toLowerCase();
     if (names.has(name)) return null;
     names.add(name);
-    headers[m[1]] = m[2];
+    headers[m[1]] = m[2].replace(/[ \t]+$/, "");
   }
   return headers;
 }
@@ -371,8 +373,13 @@ function getHeader(headers, name) {
  */
 function setHeader(headers, name, value) {
   const key = Object.keys(headers).find(i => i.toLowerCase() === name.toLowerCase());
-  if (value) headers[key || name] = value;
-  else delete headers[key || name];
+  if (value !== undefined && value !== null && value !== "") {
+    const sanitized = String(value).replace(/[\r\n\x00]/g, "");
+    if (sanitized) headers[key || name] = sanitized;
+    else delete headers[key || name];
+  } else {
+    delete headers[key || name];
+  }
 }
 
 /**

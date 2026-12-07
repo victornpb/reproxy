@@ -34,12 +34,16 @@ test('findService supports exact, single-label (*), and multi-label (**) wildcar
   assert.equal(findService(services, 'other.example.net'), null);
 });
 
-test('getHeaders parses headers and rejects case-insensitive duplicates', () => {
+test('getHeaders parses headers and rejects duplicates, bare LF, obs-fold, and spaces before colon', () => {
   assert.deepEqual(getHeaders(['Host: example.com', 'X-Test: 1']), {
     Host: 'example.com',
     'X-Test': '1',
   });
   assert.equal(getHeaders(['Content-Length: 5', 'content-length: 10']), null);
+  assert.equal(getHeaders(['X-Foo: bar\nTransfer-Encoding: chunked']), null);
+  assert.equal(getHeaders(['Content-Length : 5']), null);
+  assert.equal(getHeaders([' obs-fold: value']), null);
+  assert.equal(getHeaders(['MalformedHeaderWithoutColon']), null);
 });
 
 test('ipMatch matches exact IPs and IPv4 CIDRs safely', () => {
