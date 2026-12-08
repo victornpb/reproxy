@@ -175,6 +175,15 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   assert.equal(fs.existsSync(path.join(tmpDir, 'services', 'app.json')), false);
   assert.equal(fs.existsSync(path.join(tmpDir, 'services', 'app-renamed.json')), true);
 
+  // Case-only rename works on both case-insensitive (macOS/Windows) and case-sensitive (Linux) filesystems
+  res = await fetch(`${baseUrl}/api/services/app-renamed`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'App-Renamed', config: { proxyHostnames: ['app2.local'] } }),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(fs.readdirSync(path.join(tmpDir, 'services')).includes('App-Renamed.json'), true);
+
   // Protect _defaults from rename and delete, allow update
   res = await fetch(`${baseUrl}/api/services/_defaults`, {
     method: 'PUT',
@@ -197,7 +206,7 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
   assert.equal(res.status, 200);
 
   // Delete service without Content-Type header
-  res = await fetch(`${baseUrl}/api/services/app-renamed`, {
+  res = await fetch(`${baseUrl}/api/services/App-Renamed`, {
     method: 'DELETE',
     headers: authHeaders,
   });
@@ -269,4 +278,132 @@ test('admin API security, validation, and CRUD workflows', async (t) => {
     body: JSON.stringify({ password: 'wrong-password' }),
   })).status, 429);
   assert.equal((await fetch(`${baseUrl}/api/config`, { headers: authHeaders })).status, 200);
+
+  // Service IP list path validation
+  res = await fetch(`${baseUrl}/api/services`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'bad-svc-wl', config: { whitelist: '../outside.conf' } }),
+  });
+  assert.equal(res.status, 400);
+
+  res = await fetch(`${baseUrl}/api/services`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'good-svc', config: { whitelist: 'keep.conf' } }),
+  });
+  assert.equal(res.status, 201);
+
+  res = await fetch(`${baseUrl}/api/services/good-svc`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'good-svc', config: { blacklist: '/etc/passwd' } }),
+  });
+  assert.equal(res.status, 400);
+
+  // Global config validation for port, TLS, and list readability/validity
+  res = await fetch(`${baseUrl}/api/config`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port: 70000 }),
+  });
+  assert.equal(res.status, 400);
+
+  res = await fetch(`${baseUrl}/api/config`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port: 8080, tls: true, key: 'missing.key', cert: 'missing.crt' }),
+  });
+  assert.equal(res.status, 400);
+
+  res = await fetch(`${baseUrl}/api/config`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port: 8080, whitelist: 'does-not-exist.conf' }),
+  });
+  assert.equal(res.status, 400);
+
+  fs.writeFileSync('bad-list.conf', 'not-an-ip\n');
+  res = await fetch(`${baseUrl}/api/config`, {
+    method: 'PUT',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ port: 8080, whitelist: 'bad-list.conf' }),
+  });
+  assert.equal(res.status, 400);
+});
+
+test('admin login lockout holds under concurrent body-delayed requests', async (t) => {
+  const prevCwd = process.cwd();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-admin-race-'));
+  fs.mkdirSync(path.join(tmpDir, 'services'), { recursive: true });
+  fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ port: 8080 }, null, 2));
+  process.chdir(tmpDir);
+
+  const token = 'test-only-admin-token-fixture-000000';
+  const server = await startServer({ port: 0, hostname: '127.0.0.1', token });
+  const { port } = server.address();
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    process.chdir(prevCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function startDelayedLogin(password) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/login',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }, res => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.write('{"password":');
+      setTimeout(() => req.end(`${JSON.stringify(password)}}`), 30);
+    });
+  }
+
+  // Send 10 wrong passwords + 3 valid passwords concurrently; once 10 failures occur, remaining requests must get 429, not 200.
+  const passwords = [...Array(10).fill('wrong-password'), ...Array(3).fill(token)];
+  const statuses = await Promise.all(passwords.map(startDelayedLogin));
+  assert.equal(statuses.includes(200), false, `Expected lockout to block concurrent guesses, got ${statuses.join(', ')}`);
+  assert.ok(statuses.filter(s => s === 429).length >= 4);
+});
+
+test('admin rejects dangerous additionalServerOptions and additionalProxyServerOptions overrides', async (t) => {
+  const prevCwd = process.cwd();
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-admin-opts-'));
+  fs.mkdirSync(path.join(tmpDir, 'services'), { recursive: true });
+  fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({ port: 8080 }, null, 2));
+  process.chdir(tmpDir);
+
+  const token = 'test-only-admin-token-fixture-000000';
+  const server = await startServer({ port: 0, hostname: '127.0.0.1', token });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    process.chdir(prevCwd);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  const badSvc = await fetch(`${baseUrl}/api/services`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      name: 'override-test',
+      config: { enabled: false, additionalServerOptions: { rejectUnauthorized: false } },
+    }),
+  });
+  assert.equal(badSvc.status, 400);
+
+  const badCfg = await fetch(`${baseUrl}/api/config`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ port: 8080, additionalProxyServerOptions: { handshakeTimeout: 999999 } }),
+  });
+  assert.equal(badCfg.status, 400);
 });

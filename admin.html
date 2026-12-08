@@ -3,1131 +3,2701 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-  <title>Reverse Proxy Management</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reverse Proxy Admin</title>
   <style>
     :root {
-      --htmlFontSize: 100%;
-      --bodyFontFamily: "Open Sans";
-      --bodyFontFamilyFallback: -apple-system, BlinkMacSystemFont, Trebuchet MS, Roboto, Ubuntu, sans-serif;
-      --bodyFontSize: 0.875rem;
-      --bodyLineHeight: 1.5;
+      --bg-app: #09090b;
+      --bg-surface: #111114;
+      --bg-surface-2: #18181c;
+      --bg-input: #0c0c0f;
+      --bg-input-hover: #141418;
+      --bg-hover: rgba(255, 255, 255, 0.045);
+      --bg-active: rgba(255, 255, 255, 0.08);
 
-      --bodyBgColor: #2c3338;
-      --toolbarBgColor: #22262b;
-      --sidebarBgColor: #31373d;
-      --borderColor: #444;
-      --textColor: #eee;
-      --textMutedColor: #606468;
-      --inputBgColor: #3b4148;
-      --inputHoverBgColor: #434a52;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --border-focus: rgba(255, 255, 255, 0.35);
 
-      --buttonBgColor: hsl(212, 5%, 61%);
-      --buttonHoverBgColor: hsl(212, 5%, 49%);
-      --buttonPrimBgColor: hsl(240, 79%, 61%);
-      --buttonPrimHoverBgColor: hsl(240, 58%, 49%);
-      --buttonDangerBgColor: hsl(0, 79%, 61%);
-      --buttonDangerHoverBgColor: hsl(0, 58%, 49%);
-	  --errorBgColor: hsl(0, 35%, 25%);
-	  --errorBorderColor: hsl(0, 55%, 55%);
+      --text: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
 
-      --buttonTextColor: #eee;
-      --borderRadius: 0.25rem;
-      --gap: 0.875rem;
+      --primary: #f4f4f5;
+      --primary-hover: #ffffff;
+      --primary-text: #09090b;
+      --accent: #34d399;
 
-      --toolbarHeight: 50px;
-      --footerHeight: 80px;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --danger-bg: rgba(239, 68, 68, 0.1);
+      --danger-border: rgba(239, 68, 68, 0.3);
+
+      --success: #34d399;
+      --success-bg: rgba(52, 211, 153, 0.1);
+      --success-border: rgba(52, 211, 153, 0.28);
+
+      --warning: #fbbf24;
+      --warning-bg: rgba(251, 191, 36, 0.1);
+
+      --radius-sm: 4px;
+      --radius-md: 6px;
+      --radius-lg: 8px;
+
+      --header-h: 54px;
+      --sidebar-w: 268px;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+      --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.65);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
-    *,
-    *::before,
-    *::after {
+    *, *::before, *::after {
       box-sizing: border-box;
     }
 
-    html {
-      font-size: var(--htmlFontSize);
-    }
-
-    body {
+    html, body {
       margin: 0;
-      font-family: var(--bodyFontFamily), var(--bodyFontFamilyFallback);
-      font-size: var(--bodyFontSize);
-      line-height: var(--bodyLineHeight);
-      background-color: var(--bodyBgColor);
-      color: var(--textColor);
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-app);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }
 
     #app {
+      min-height: 100%;
       display: flex;
-      flex: 1;
       flex-direction: column;
     }
 
-    .container {
+    .app-shell {
       display: flex;
-      flex: 1;
-      overflow: hidden;
+      flex-direction: column;
+      min-height: 100vh;
     }
 
-    .main {
-      position: relative;
-      flex: 1;
-      padding: 1rem;
-      overflow-y: auto;
-      max-height: calc(100vh - 50px);
-      padding-bottom: var(--footerHeight);
+    .icon-svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
     }
 
-    .toolbar {
-      background-color: var(--toolbarBgColor);
-      height: var(--toolbarHeight);
+    /* Top Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: var(--header-h);
+      background: rgba(9, 9, 11, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
-      padding: 0 var(--gap);
-      border-bottom: 1px solid var(--borderColor);
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 12px;
     }
 
-    .toolbar button {
-      background: none;
-      border: none;
-      color: var(--textColor);
-      font-size: 1.25rem;
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 14.5px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      white-space: nowrap;
       cursor: pointer;
-      margin-right: var(--gap);
+    }
+
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.65);
+      flex-shrink: 0;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .icon-btn:hover {
+      background: var(--bg-surface-2);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    /* Workspace Layout */
+    .workspace {
+      display: flex;
+      flex: 1;
+      position: relative;
+    }
+
+    .sidebar-backdrop {
+      display: none;
     }
 
     .sidebar {
-      background-color: var(--sidebarBgColor);
-      width: 220px;
-      padding: var(--gap);
+      width: var(--sidebar-w);
+      flex-shrink: 0;
+      background: var(--bg-app);
+      border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: var(--gap);
-      border-right: 1px solid var(--borderColor);
-      transition: transform 0.3s ease;
-      z-index: 10;
-    }
-    .sidebar.collapsed {
-      transform: translateX(-100%);
-      position: absolute;
-      top: var(--toolbarHeight);
-      bottom: 0px;
-    }
-    @media (max-width:768px) {
-      .sidebar {
-        position: absolute;
-        top: var(--toolbarHeight);
-        bottom: 0px;
-        left: 0;
-        transform: translateX(-100%);
-      }
-      .sidebar.open {
-        transform: translateX(0);
-      }
+      height: calc(100vh - var(--header-h));
+      position: sticky;
+      top: var(--header-h);
+      overflow: hidden;
+      transition: transform 0.22s ease, width 0.22s ease;
     }
 
-    .sidebar-section {
-      font-weight: 700;
-      cursor: pointer;
-      color: var(--textColor);
+    .sidebar.desktop-collapsed {
+      width: 0;
+      border-right: none;
     }
 
-    .services-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
+    .sidebar-nav {
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-bottom: 1px solid var(--border);
     }
 
-    .services-list li {
+    .nav-item {
       display: flex;
       align-items: center;
-      padding: 0.25rem 0;
+      justify-content: space-between;
+      width: 100%;
+      padding: 8px 10px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      text-align: left;
       cursor: pointer;
-      color: var(--textColor);
-      min-height: 4em;
-      border-bottom: 1px solid var(--borderColor);
-    }
-    .detail {
-      font-size: 9pt;
-      color: var(--textMutedColor);
+      transition: background 0.15s, color 0.15s;
     }
 
-    .services-list li:hover {
-      color: var(--textColor);
-      background: var(--inputHoverBgColor);
-    }
-
-    .services-list li.disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-
-    #actions {
+    .nav-item-label {
       display: flex;
-      justify-content: flex-end;
-      gap: var(--gap);
+      align-items: center;
+      gap: 9px;
     }
 
-    .icon {
-      display: inline-block;
-      width: 16px;
-      height: 16px;
+    .nav-item:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+
+    .nav-item.active {
+      background: var(--bg-active);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .sidebar-services-header {
+      padding: 14px 12px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .sidebar-search {
+      padding: 0 10px 10px;
+    }
+
+    .sidebar-search input {
+      padding: 7px 10px;
+      font-size: 13px;
+      background: var(--bg-surface);
+    }
+
+    .sidebar-services-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .service-nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .service-nav-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .service-nav-item.active {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      margin-right: 0.5rem;
+      flex-shrink: 0;
     }
 
-    small {
-      color: var(--textMutedColor);
+    .status-dot.enabled {
+      background: var(--success);
+      box-shadow: 0 0 6px rgba(52, 211, 153, 0.5);
+    }
+    .status-dot.disabled { background: var(--danger); }
+    .status-dot.draft { background: var(--text-muted); }
+
+    .service-nav-meta {
+      min-width: 0;
+      flex: 1;
     }
 
-    fieldset{
-      border-color: rgba(0, 0, 0, 0.5);
+    .service-nav-name {
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
 
-    form {
-      max-width: 800px;
+    .service-nav-host {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-	.error-message {
-		margin-bottom: var(--gap);
-		padding: 0.75rem;
-		background: var(--errorBgColor);
-		border: 1px solid var(--errorBorderColor);
-		border-radius: var(--borderRadius);
-	}
-
-    form h2 {
-      margin-top: 0;
+    .sidebar-footer {
+      padding: 12px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-app);
     }
 
-    form label {
+    /* Main Content */
+    .main-content {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .page-inner {
+      width: 100%;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 28px 24px 108px;
+      flex: 1;
+    }
+
+    .breadcrumb {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      background: none;
+      border: none;
+      padding: 0;
+      margin-bottom: 12px;
+      cursor: pointer;
+      transition: color 0.15s;
+    }
+
+    .breadcrumb:hover {
+      color: var(--text);
+    }
+
+    .page-header {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 24px;
+    }
+
+    .page-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      width: 100%;
+    }
+
+    .status-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .page-subtitle {
+      margin: 5px 0 0;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+    }
+
+    /* Cards / Panels */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      margin-bottom: 14px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+    }
+
+    /* Segmented Tabs */
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .segmented-btn {
+      padding: 5px 11px;
+      border: none;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .segmented-btn.active {
+      background: var(--bg-surface-2);
+      color: var(--text);
+    }
+
+    /* Grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+
+    .stat-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+    }
+
+    .stat-value {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .service-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
+      gap: 10px;
+    }
+
+    .service-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .service-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-surface-2);
+    }
+
+    .service-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .service-card-name {
+      font-weight: 600;
+      font-size: 14.5px;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .service-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .service-card-hosts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-height: 24px;
+      align-items: center;
+    }
+
+    .host-chip {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 2px 7px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .service-card-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: auto;
+      font-family: var(--font-mono);
+      min-width: 0;
+    }
+
+    .service-card-badges .badge {
       display: block;
-      margin-bottom: .75rem;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    input[type=text],
-    input[type=password],
-    input[type=url],
-    input[type=number],
+    /* Badges & Pills */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11.5px;
+      font-weight: 500;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .badge-success {
+      background: var(--success-bg);
+      color: var(--success);
+      border-color: var(--success-border);
+    }
+
+    .badge-danger {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border-color: var(--danger-border);
+    }
+
+    .badge-warning {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border-color: rgba(251, 191, 36, 0.3);
+    }
+
+    /* Forms & Inputs */
+    .field {
+      margin-bottom: 14px;
+    }
+
+    .field:last-child {
+      margin-bottom: 0;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .field-help {
+      display: block;
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .field-warning {
+      display: block;
+      margin-top: 5px;
+      font-size: 12px;
+      color: var(--warning);
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="url"],
+    input[type="number"],
+    input[type="search"],
     textarea,
     select {
       width: 100%;
-      padding: .5rem;
-      background-color: var(--inputBgColor);
-      color: var(--textColor);
-      border: 1px solid var(--borderColor);
-      border-radius: var(--borderRadius);
-      padding: 0.75rem;
+      padding: 9px 11px;
+      background: var(--bg-input);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
       font-family: inherit;
-      font-size: 1rem;
-      transition: background-color 0.3s;
+      font-size: 13.5px;
+      line-height: 1.4;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
     }
 
-    input[type=checkbox] {
-      margin-right: .5rem;
+    textarea {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      resize: vertical;
+    }
+
+    textarea.json-textarea {
+      font-size: 13px;
+      line-height: 1.55;
+      tab-size: 2;
+      white-space: pre;
+      overflow-x: auto;
+      height: clamp(280px, 56vh, 560px);
     }
 
     input:hover,
     textarea:hover,
     select:hover {
-      background-color: var(--inputHoverBgColor);
+      background: var(--bg-input-hover);
+      border-color: var(--border-strong);
     }
 
-    form textarea {
-      font-family: monospace;
+    input:focus,
+    textarea:focus,
+    select:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
     }
 
-    button {
-      background-color: var(--inputBgColor);
-      color: var(--textColor);
-      border: 1px solid var(--borderColor);
-      border-radius: var(--borderRadius);
-      padding: 0.75rem;
-      font-family: inherit;
-      font-size: 1rem;
-      transition: background-color 0.3s;
+    input:disabled,
+    textarea:disabled,
+    select:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
-    button {
-      background-color: var(--buttonBgColor);
-      color: var(--buttonTextColor);
-      border: none;
+    .input-with-action {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    .input-with-action input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    /* Toggle Switch */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
       cursor: pointer;
-      text-transform: uppercase;
-      font-weight: 700;
     }
 
-    button:hover {
-      background-color: var(--buttonHoverBgColor);
+    .toggle-row + .toggle-row {
+      border-top: 1px solid var(--border);
+    }
+
+    .toggle-row-text {
+      min-width: 0;
+    }
+
+    .toggle-row-title {
+      font-weight: 500;
+      font-size: 13.5px;
+    }
+
+    .toggle-row-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    input.switch {
+      position: relative;
+      appearance: none;
+      -webkit-appearance: none;
+      width: 40px;
+      height: 22px;
+      border-radius: 999px;
+      background: #27272a;
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      flex-shrink: 0;
+      margin: 0;
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    input.switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #a1a1aa;
+      transition: transform 0.2s, background 0.2s;
+    }
+
+    input.switch:checked {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    input.switch:checked::after {
+      transform: translateX(18px);
+      background: #09090b;
+    }
+
+    input.switch.switch-sm {
+      width: 34px;
+      height: 19px;
+    }
+
+    input.switch.switch-sm::after {
+      width: 13px;
+      height: 13px;
+    }
+
+    input.switch.switch-sm:checked::after {
+      transform: translateX(15px);
+    }
+
+    input.switch:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Checkbox pills */
+    .pill-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      user-select: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .pill-check.checked {
+      border-color: var(--border-strong);
+      background: var(--bg-surface-2);
+      color: var(--text);
+    }
+
+    .pill-check input[type="checkbox"]:not(.switch) {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--accent);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 7px 13px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #27272d;
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
 
     .btn-primary {
-      background-color: var(--buttonPrimBgColor);
-      color: var(--buttonTextColor);
-      border: none;
-      cursor: pointer;
-      text-transform: uppercase;
-      font-weight: 700;
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-text);
+      font-weight: 600;
     }
 
-    .btn-primary:hover {
-      background-color: var(--buttonPrimHoverBgColor);
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
     }
 
     .btn-danger {
-      background-color: var(--buttonDangerBgColor);
-      color: var(--textColor);
-      border: none;
-      cursor: pointer;
-      text-transform: uppercase;
-      font-weight: 700;
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: #fca5a5;
     }
 
-    .btn-danger:hover {
-      background-color: var(--buttonDangerHoverBgColor);
+    .btn-danger:hover:not(:disabled) {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #ffffff;
     }
 
-    a {
-      color: var(--textColor);
-      text-decoration: none;
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
     }
 
-    a:hover {
-      text-decoration: underline;
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text);
     }
 
-    .service-title {
-      padding: 1em;
-      background: var(--toolbarBgColor);
+    .btn-sm {
+      min-height: 30px;
+      padding: 4px 10px;
+      font-size: 12px;
     }
 
-    footer {
-      position: fixed;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: var(--footerHeight);
-      background: var(--sidebarBgColor);
-      border-top: 1px solid var(--borderColor);
-      text-align: right;
-      padding: 16px;
-    }
-
-    ::-webkit-scrollbar {
-      width: 8px;
-      height: 8px;
-    }
-
-    ::-webkit-scrollbar-track {
-      background: var(--scrollbar-track-bg-color);
-    }
-
-    ::-webkit-scrollbar-thumb {
-      background-color: var(--scrollbar-thumb-bg-color);
-      border-radius: 4px;
-      border: 2px solid transparent;
-      background-clip: content-box;
-    }
-
-    ::-webkit-scrollbar-thumb:hover {
-      background-color: var(--scrollbar-thumb-hover-bg-color);
-    }
-
-    * {
-      scrollbar-width: thin;
-      scrollbar-color: var(--scrollbar-thumb-bg-color) var(--scrollbar-track-bg-color);
-      -ms-overflow-style: -ms-autohiding-scrollbar;
-    }
-
-    input.vt-toggle {
-      position: relative;
-      -webkit-appearance: none;
-      -moz-appearance: none;
-      appearance: none;
-      top: 0;
-      left: 0;
-      width: 44px;
-      height: 22px;
-      margin: 5px;
-      border-radius: 11px;
-      background: gray;
-      box-sizing: border-box;
-      box-shadow: inset 0px 1px 0px rgba(0, 0, 0, 0.2);
-      overflow: hidden;
-      cursor: pointer;
-    }
-    input.vt-toggle:checked {
-      background: #3778ff;
-    }
-    input.vt-toggle:after {
-      position: absolute;
-      content: '';
-      font-size: 10px;
-      line-height: 20px;
-      text-align: center;
-      color: rgba(0, 0, 0, 0.2);
-      top: 1px;
-      left: 1px;
-      width: 20px;
-      height: 20px;
-      border-radius: 10px;
-      transition: 0.3s cubic-bezier(0.88, 0.04, 0.33, 1.05);
-      background: #FFF;
-      box-shadow: 0px 1px 0px 1px rgba(0, 0, 0, 0.25);
-    }
-    input.vt-toggle:checked:after {
-      transform: translateX(22px);
-    }
-    input.vt-toggle:active:after {
-      width: 30px;
-    }
-    input.vt-toggle:active:checked:after {
-      margin-left: -10px;
-    }
-    input.vt-toggle:focus:after,
-    input.vt-toggle:hover:after {
-      content: "●";
-    }
-    input.vt-toggle:disabled {
-      cursor: not-allowed;
-      opacity: .5;
-    }
-    input.vt-toggle:disabled:after {
-      opacity: 1;
-      content: '•';
-      color: rgba(0, 0, 0, 0.2);
-    }
-
-
-    label.row:has(input.vt-toggle) {
-      display: inline-flex;
-      justify-content: space-between;
+    /* Dynamic Array Rows */
+    .row-editor {
+      display: flex;
+      gap: 8px;
       align-items: center;
-      gap: 0.5rem;
-      width: 100%;
-      font-weight: bold;
-      margin-bottom: 0;
-    }
-    label.row:has(input.vt-toggle):hover,
-    label.row:has(:focus) {
-      background: rgba(0, 0, 0, 0.1);
+      margin-bottom: 8px;
     }
 
-    summary {
+    .row-editor > * {
+      min-width: 0;
+    }
+
+    .row-editor .grow {
+      flex: 1;
+    }
+
+    .sub-card {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+
+    /* Details / Accordion */
+    details.accordion {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      margin-bottom: 14px;
+    }
+
+    details.accordion summary {
+      padding: 15px 20px;
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--text);
       cursor: pointer;
-      font-weight: bold;
-      color: var(--textColor);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
 
-    .help { display: block; margin: -0.35rem 0 1rem; color: var(--textMutedColor); font-size: 0.9rem; }
-    .setting { margin-bottom: 1rem; }
-    .setting label { margin-bottom: 0.25rem; }
-    .advanced-panel { margin-top: 1rem; padding: 1rem; border: 1px solid var(--borderColor); border-radius: var(--borderRadius); }
-    .array-editor { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
-    .array-editor input { flex: 1; }
-    .warning { color: #e6b85c; }
+    details.accordion summary::-webkit-details-marker {
+      display: none;
+    }
 
+    details.accordion summary::after {
+      content: "▾";
+      color: var(--text-muted);
+      transition: transform 0.2s;
+    }
+
+    details.accordion[open] summary::after {
+      transform: rotate(180deg);
+    }
+
+    .accordion-body {
+      padding: 16px 20px 20px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Sticky Action Bar */
+    .action-bar {
+      position: sticky;
+      bottom: 0;
+      z-index: 20;
+      background: rgba(9, 9, 11, 0.85);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .action-bar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Alerts & Toasts */
+    .alert-error {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      margin-bottom: 16px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-radius: var(--radius-sm);
+      color: #fecaca;
+      font-size: 13px;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 76px;
+      z-index: 50;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-lg);
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Login Screen */
+    .login-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 380px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 28px 24px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .filter-tabs {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+    }
+
+    .filter-tab {
+      padding: 5px 11px;
+      border-radius: 3px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .filter-tab.active {
+      background: var(--bg-surface-2);
+      color: var(--text);
+    }
+
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .toolbar-search {
+      flex: 1;
+      min-width: 200px;
+      max-width: 340px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      background: var(--bg-surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Responsive Mobile Styles */
+    @media (max-width: 899px) {
+      .sidebar {
+        position: fixed;
+        top: var(--header-h);
+        left: 0;
+        bottom: 0;
+        height: calc(100vh - var(--header-h));
+        z-index: 40;
+        width: min(84vw, 300px);
+        transform: translateX(-100%);
+        box-shadow: var(--shadow-lg);
+      }
+
+      .sidebar.mobile-open {
+        transform: translateX(0);
+      }
+
+      .sidebar.desktop-collapsed {
+        width: min(84vw, 300px);
+        border-right: 1px solid var(--border);
+      }
+
+      .sidebar-backdrop.visible {
+        display: block;
+        position: fixed;
+        inset: var(--header-h) 0 0 0;
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(2px);
+        z-index: 35;
+      }
+
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 639px) {
+      .topbar {
+        padding: 0 12px;
+      }
+
+      .page-inner {
+        padding: 14px 12px 88px;
+      }
+
+      .page-header {
+        gap: 10px;
+        margin-bottom: 16px;
+      }
+
+      .page-title {
+        font-size: 20px;
+      }
+
+      .stats-grid {
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+
+      .stat-card {
+        padding: 10px 12px;
+      }
+
+      .stat-value {
+        font-size: 19px;
+      }
+
+      .toolbar-row {
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .toolbar-search {
+        max-width: none;
+        width: 100%;
+      }
+
+      .filter-tabs {
+        width: 100%;
+      }
+
+      .filter-tab {
+        flex: 1;
+        text-align: center;
+        padding: 6px 8px;
+      }
+
+      .service-cards-grid {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+
+      .service-card {
+        padding: 13px 14px;
+        gap: 10px;
+      }
+
+      .card {
+        padding: 14px 12px;
+        margin-bottom: 10px;
+      }
+
+      details.accordion summary {
+        padding: 13px 14px;
+      }
+
+      .accordion-body {
+        padding: 12px 14px 14px;
+      }
+
+      .grid-2 {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+
+      .pill-group {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+
+      .pill-check {
+        padding: 8px 10px;
+        font-size: 12.5px;
+      }
+
+      .row-editor {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      input[type="text"],
+      input[type="password"],
+      input[type="url"],
+      input[type="number"],
+      input[type="search"],
+      textarea,
+      select {
+        font-size: 16px;
+      }
+
+      .json-editor-card {
+        padding: 12px 10px;
+      }
+
+      textarea.json-textarea {
+        font-size: 13px;
+        height: calc(100vh - 320px);
+        height: calc(100dvh - 320px);
+        min-height: 240px;
+      }
+
+      .action-bar {
+        padding: 10px 12px;
+        gap: 8px;
+      }
+
+      .action-bar-group {
+        width: 100%;
+        justify-content: stretch;
+      }
+
+      .action-bar-group .btn {
+        flex: 1;
+        min-height: 38px;
+      }
+
+      .login-card {
+        padding: 22px 18px;
+      }
+
+      .toast {
+        left: 12px;
+        right: 12px;
+        bottom: 72px;
+      }
+    }
   </style>
 </head>
 
 <body>
   <!-- admin-template -->
-  <div>
-	    <header class="toolbar">
-	      <button v-if="connected" @click="toggleSidebar">☰</button>
-	      <div>Reverse Proxy</div>
-	      <div v-if="connected" style="margin-left:auto; display:flex; align-items:center; gap:0.5rem;">
-	        <button type="button" @click="logout" style="font-size:0.85rem; padding:0.4rem 0.75rem;">Sign Out</button>
-	      </div>
-	    </header>
-    <div class="container">
-      <aside v-if="connected" class="sidebar" :class="{ collapsed: isSidebarCollapsed, open: isSidebarOpen }">
-        <div class="sidebar-section" @click="editConfig">Global Config</div>
-        <div class="sidebar-section" @click="editWhitelist">Whitelist</div>
-        <div class="sidebar-section" @click="editBlacklist">Blacklist</div>
-        <div class="sidebar-section" @click="view='services'">Services (Count: {{services.length}})</div>
-        <ul class="services-list">
-          <li v-for="s in services" :key="s.name" @click="editService(s.name)">
-            
-            <span v-if="s.name.startsWith('_')" class="icon" style="color:lightGray">📃</span>
-            <span v-else-if="s.config.enabled !== false" class="icon" style="color:lightGreen">🌐</span>
-            <span v-else class="icon" style="color:red">⏻</span>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button
+          v-if="connected"
+          type="button"
+          class="icon-btn"
+          @click="toggleSidebar"
+          aria-label="Toggle navigation menu"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <div class="brand" @click="connected && navigate('services')">
+          <span class="brand-dot"></span>
+          <span>Reverse Proxy</span>
+        </div>
+      </div>
+      <div v-if="connected" class="topbar-right">
+        <button type="button" class="btn btn-sm" @click="logout">Sign Out</button>
+      </div>
+    </header>
 
-            <div>
-              <div>
-                {{ s.name==='_defaults' ? 'Service Defaults' : s.name }}
+    <!-- Login View -->
+    <main v-if="authChecked && !connected" class="login-wrap">
+      <div class="login-card">
+        <h1 style="margin: 0 0 6px; font-size: 20px;">Sign in</h1>
+        <p style="margin: 0 0 20px; color: var(--text-secondary); font-size: 13.5px;">
+          Enter your admin password to manage services and proxy configuration.
+        </p>
+        <div v-if="errorMessage" class="alert-error" role="alert">
+          <span>{{ errorMessage }}</span>
+        </div>
+        <form @submit.prevent="login">
+          <input type="text" name="username" value="admin" autocomplete="username" readonly style="display:none;">
+          <div class="field">
+            <label class="field-label" for="login-password">Admin Password</label>
+            <div class="input-with-action">
+              <input
+                id="login-password"
+                :type="showLoginPassword ? 'text' : 'password'"
+                name="password"
+                v-model="loginPassword"
+                autocomplete="current-password"
+                placeholder="Enter password"
+                required
+                autofocus
+              >
+              <button type="button" class="btn" @click="showLoginPassword = !showLoginPassword">
+                {{ showLoginPassword ? 'Hide' : 'Show' }}
+              </button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 8px;" :disabled="busy">
+            {{ busy ? 'Signing in...' : 'Sign In' }}
+          </button>
+        </form>
+      </div>
+    </main>
+
+    <!-- Authenticated Workspace -->
+    <div v-else-if="connected" class="workspace">
+      <div
+        class="sidebar-backdrop"
+        :class="{ visible: isMobileSidebarOpen }"
+        @click="isMobileSidebarOpen = false"
+      ></div>
+
+      <aside
+        class="sidebar"
+        :class="{ 'mobile-open': isMobileSidebarOpen, 'desktop-collapsed': isDesktopSidebarCollapsed }"
+      >
+        <nav class="sidebar-nav" aria-label="Primary">
+          <button type="button" class="nav-item" :class="{ active: view === 'services' }" @click="navigate('services')">
+            <span class="nav-item-label">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+              <span>Services</span>
+            </span>
+            <span class="badge">{{ services.length }}</span>
+          </button>
+          <button type="button" class="nav-item" :class="{ active: view === 'config' }" @click="editConfig">
+            <span class="nav-item-label">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span>Global Config</span>
+            </span>
+          </button>
+          <button type="button" class="nav-item" :class="{ active: view === 'whitelist' }" @click="editWhitelist">
+            <span class="nav-item-label">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>Whitelist</span>
+            </span>
+          </button>
+          <button type="button" class="nav-item" :class="{ active: view === 'blacklist' }" @click="editBlacklist">
+            <span class="nav-item-label">
+              <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+              </svg>
+              <span>Blacklist</span>
+            </span>
+          </button>
+        </nav>
+
+        <div class="sidebar-services-header">
+          <span class="sidebar-section-label">Configured Services</span>
+        </div>
+        <div class="sidebar-search">
+          <input type="search" v-model="serviceSearch" placeholder="Filter services...">
+        </div>
+
+        <div class="sidebar-services-list">
+          <button
+            v-for="s in filteredSidebarServices"
+            :key="s.name"
+            type="button"
+            class="service-nav-item"
+            :class="{ active: view === 'service' && originalServiceName === s.name }"
+            @click="editService(s.name)"
+          >
+            <span
+              class="status-dot"
+              :class="s.name.startsWith('_') ? 'draft' : (s.config.enabled !== false ? 'enabled' : 'disabled')"
+            ></span>
+            <div class="service-nav-meta">
+              <div class="service-nav-name">
+                <span>{{ s.name === '_defaults' ? 'Service Defaults' : s.name }}</span>
+                <svg v-if="s.config.auth" class="icon-svg" style="width:12px;height:12px;color:var(--primary);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="3" y="11" width="18" height="11" rx="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
               </div>
-              <div class="detail">
-                {{s.config.auth ? '🔐' : ''}}
-                {{ getHostname(s) }}
+              <div class="service-nav-host">{{ getHostname(s) }}</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="sidebar-footer">
+          <button type="button" id="new-service" class="btn btn-primary" style="width: 100%;" @click="editService(null)">
+            + New Service
+          </button>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <div class="page-inner">
+          <div v-if="errorMessage" class="alert-error" role="alert">
+            <span>{{ errorMessage }}</span>
+            <button type="button" class="btn btn-sm btn-ghost" @click="errorMessage = ''">✕</button>
+          </div>
+
+          <!-- Services Dashboard -->
+          <section v-if="view === 'services'">
+            <div class="page-header">
+              <div class="page-header-top">
+                <h1 class="page-title">Services</h1>
+                <button type="button" class="btn btn-primary btn-sm" @click="editService(null)">+ New Service</button>
+              </div>
+              <p class="page-subtitle">Manage virtual hosts, upstream targets, redirects, and authentication rules.</p>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-card">
+                <div class="stat-value">{{ serviceStats.total }}</div>
+                <div class="stat-label">Total Files</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-value" style="color: var(--success);">{{ serviceStats.enabled }}</div>
+                <div class="stat-label">Active Routes</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-value" style="color: var(--text-secondary);">{{ serviceStats.drafts }}</div>
+                <div class="stat-label">Drafts / Defaults</div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-value" style="color: var(--primary);">{{ serviceStats.protectedCount }}</div>
+                <div class="stat-label">Auth Protected</div>
               </div>
             </div>
-          </li>
-        </ul>
-        <button id="new-service" @click="editService(null)">New Service</button>
-      </aside>
-      <main class="main">
-		<div v-if="errorMessage" class="error-message" role="alert">{{ errorMessage }}</div>
-        <div v-if="authChecked && !connected" class="advanced-panel" style="max-width: 420px; margin: 3rem auto;">
-          <h2 style="margin-top: 0;">Sign in</h2>
-          <p class="help">Enter your admin password to manage services and proxy settings.</p>
-          <form @submit.prevent="login">
-            <input type="text" name="username" value="admin" autocomplete="username" readonly style="display:none;">
-            <label>
-              Password:
-              <input type="password" name="password" v-model="loginPassword" autocomplete="current-password" placeholder="Admin password" required autofocus>
-            </label>
-            <button type="submit" class="btn-primary" style="width: 100%;">Sign In</button>
-          </form>
-        </div>
-        <div v-else-if="connected && view==='services'" style="max-width: 600px;">
-          <h2>Services</h2>
-          <p class="help">Select a service from the sidebar to edit it, or click <strong>New Service</strong> to add one.</p>
-        </div>
-        <!-- Config -->
-        <template v-if="connected && view==='config'">
 
-          <div v-if="!advancedConfig">
-            <form>
-              <h2>Global Config</h2>
-              <p class="help">These settings control the listener, management interface, access lists, and logging. Listener, TLS, and admin-server changes take effect after restarting the proxy.</p>
+            <div class="toolbar-row">
+              <div class="toolbar-search">
+                <input type="search" v-model="serviceSearch" placeholder="Search by name or hostname...">
+              </div>
+              <div class="filter-tabs">
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'all' }" @click="serviceFilter = 'all'">All</button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'enabled' }" @click="serviceFilter = 'enabled'">Active</button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'disabled' }" @click="serviceFilter = 'disabled'">Disabled</button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'draft' }" @click="serviceFilter = 'draft'">Drafts</button>
+              </div>
+            </div>
 
-	              <fieldset>
-	                <legend>
-	                  Admin UI
-	                </legend>
-                <label class="row">Enabled <input type="checkbox" class="vt-toggle" :checked="Boolean(config.adminPort)" @change="config.adminPort = $event.target.checked ? (config.adminPort || 3001) : null"></label>
-                <label>Admin Port: <input type="number" min="1" max="65535" v-model.number="config.adminPort"></label>
-	                <label>Admin Hostname: <input type="text" v-model="config.adminHostname" placeholder="127.0.0.1"></label>
-	                <label>Admin Password: <input type="password" v-model="adminPasswordInput" autocomplete="new-password" placeholder="8–256 characters"></label>
-	                <small>
-	                  The port on which this admin interface will be available. Leaving this empty will disable this admin interface.<br>
-	                  The admin interface always binds to a loopback address (<code>127.0.0.1</code> or <code>::1</code>) and requires an 8–256 character password (<code>adminPassword</code> or legacy <code>adminToken</code>). If unset in <code>config.json</code>, a random password is generated on startup.<br>
-	                  If you turn this off, you can still manage the reverse proxy editing the config files.<br>
-	                  (Requires restart)
-	                </small>
-              </fieldset>
+            <div v-if="filteredDashboardServices.length === 0" class="empty-state">
+              <p style="margin: 0 0 12px;">No services match the current filter.</p>
+              <button type="button" class="btn btn-primary" @click="editService(null)">Create a Service</button>
+            </div>
 
-              <br>
+            <div v-else class="service-cards-grid">
+              <div
+                v-for="s in filteredDashboardServices"
+                :key="s.name"
+                class="service-card"
+                @click="editService(s.name)"
+              >
+                <div class="service-card-top">
+                  <div class="service-card-name">
+                    <span
+                      class="status-dot"
+                      :class="s.name.startsWith('_') ? 'draft' : (s.config.enabled !== false ? 'enabled' : 'disabled')"
+                    ></span>
+                    <span>{{ s.name === '_defaults' ? 'Service Defaults' : s.name }}</span>
+                  </div>
+                  <div class="service-card-actions" @click.stop>
+                    <span v-if="s.name === '_defaults'" class="badge">Defaults</span>
+                    <span v-else-if="s.name.startsWith('_')" class="badge badge-warning">Draft</span>
+                    <input
+                      v-else
+                      type="checkbox"
+                      class="switch switch-sm"
+                      :checked="s.config.enabled !== false"
+                      :disabled="busy"
+                      :aria-label="'Toggle ' + s.name"
+                      @change="quickToggleService(s, $event.target.checked)"
+                    >
+                  </div>
+                </div>
 
-              <fieldset>
-                <legend>Reverse Proxy</legend>
-                <label>
-                  Port: <input type="number" min="1" max="65535" v-model.number="config.port">
-                  <small>
-                    The port on which the reverse proxy will listen for incoming requests.<br>
-                    Any port can be used, but 80 and 443 are the most common.<br>
-                    (Requires restart)
-                  </small>
+                <div class="service-card-hosts">
+                  <span v-if="s.name === '_defaults'" class="host-chip">Inherited by all services</span>
+                  <template v-else-if="s.config.proxyHostnames && s.config.proxyHostnames.length">
+                    <span v-for="h in s.config.proxyHostnames.slice(0, 2)" :key="h" class="host-chip">{{ h }}</span>
+                    <span v-if="s.config.proxyHostnames.length > 2" class="badge">+{{ s.config.proxyHostnames.length - 2 }}</span>
+                  </template>
+                  <span v-else class="host-chip">No hostnames</span>
+                </div>
+
+                <div class="service-card-badges">
+                  <span v-if="s.config.redirect" class="badge">Redirect → {{ s.config.redirect }}</span>
+                  <span v-else-if="s.config.serverHostname || s.config.serverPort" class="badge">
+                    {{ s.config.useTls ? 'https://' : 'http://' }}{{ s.config.serverHostname || '127.0.0.1' }}:{{ s.config.serverPort || (s.config.useTls ? 443 : 80) }}
+                  </span>
+                  <span v-if="s.config.auth" class="badge">Auth: {{ formatAuthSummary(s.config.authType) }}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Global Config View -->
+          <section v-if="view === 'config'">
+            <div class="page-header">
+              <div class="page-header-top">
+                <h1 class="page-title">Global Config</h1>
+                <button type="button" class="btn btn-sm" :disabled="busy" @click="loadConfig">Reload</button>
+              </div>
+              <p class="page-subtitle">Listener ports, TLS certificates, access lists, and logging.</p>
+            </div>
+
+            <div v-if="!advancedConfig">
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Admin Interface</h2>
+                  <span class="badge badge-warning">Restart required</span>
+                </div>
+                <label class="toggle-row">
+                  <div class="toggle-row-text">
+                    <div class="toggle-row-title">Enable Admin UI</div>
+                    <div class="toggle-row-desc">Controls <code>adminPort</code> in <code>config.json</code>. Disable to manage via JSON files only.</div>
+                  </div>
+                  <input type="checkbox" class="switch" :checked="Boolean(config.adminPort)" @change="config.adminPort = $event.target.checked ? (config.adminPort || 3001) : null">
                 </label>
-              </fieldset>
 
-              <fieldset>
-                <legend>TLS (HTTPS)</legend>
-                <label class="row">Enable TLS <input type="checkbox" class="vt-toggle" v-model="config.tls"></label>
-                <label>TLS Key Path: <input type="text" v-model="config.key" :disabled="!config.tls"></label>
-                <label>TLS Cert Path: <input type="text" v-model="config.cert" :disabled="!config.tls"></label>
-                <small>
-                  If you enable TLS (HTTPS), you need to provide the path to your TLS key and certificate files.<br>
-                  You might also want to use port to 443.<br>
-                  (Requires restart)
-                </small>
-              </fieldset>
+                <div class="grid-2" style="margin-top: 12px;">
+                  <div class="field">
+                    <label class="field-label">Admin Port</label>
+                    <input type="number" min="1" max="65535" v-model.number="config.adminPort" placeholder="3001">
+                  </div>
+                  <div class="field">
+                    <label class="field-label">Admin Bind Hostname</label>
+                    <input type="text" v-model="config.adminHostname" placeholder="127.0.0.1">
+                    <span class="field-help">Must be loopback (<code>127.0.0.1</code> or <code>::1</code>).</span>
+                  </div>
+                </div>
 
-              <fieldset>
-                <legend>IP Lists</legend>
-                <label class="row">Enable Whitelist <input type="checkbox" class="vt-toggle" :checked="Boolean(config.whitelist)" @change="config.whitelist = $event.target.checked ? (config.whitelist || 'ip-whitelist.conf') : null"></label>
-                <label>Whitelist Path: <input type="text" v-model="config.whitelist"></label>
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="field-label">Admin Password</label>
+                    <div class="input-with-action">
+                      <input
+                        :type="showAdminPassword ? 'text' : 'password'"
+                        v-model="adminPasswordInput"
+                        autocomplete="new-password"
+                        placeholder="8–256 characters"
+                      >
+                      <button type="button" class="btn" @click="showAdminPassword = !showAdminPassword">
+                        {{ showAdminPassword ? 'Hide' : 'Show' }}
+                      </button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label">External HTTPS Origin (Optional)</label>
+                    <input type="url" v-model="config.adminOrigin" placeholder="https://admin.example.com">
+                    <span class="field-help">Set only when exposing the admin UI behind an HTTPS reverse proxy.</span>
+                  </div>
+                </div>
+              </div>
 
-                <label class="row">Enable Blacklist <input type="checkbox" class="vt-toggle" :checked="Boolean(config.blacklist)" @change="config.blacklist = $event.target.checked ? (config.blacklist || 'ip-blacklist.conf') : null"></label>
-                <label>Blacklist Path: <input type="text" v-model="config.blacklist"></label>
-                <small class="help">Use one IP address or CIDR range per line. A whitelist allows only matching clients; a blacklist denies matching clients. Global lists are checked before service-specific lists.</small>
-              </fieldset>
-              
-              <details class="advanced-panel">
-                <summary>Advanced global settings</summary>
-                <p class="help">These are rarely needed. Use them for interface binding, Node.js server options, and detailed diagnostics.</p>
-                <div class="setting">
-                  <label>Proxy bind hostname: <input type="text" v-model="config.hostname" placeholder="Leave empty for all interfaces"></label>
-                  <small class="help">Leave empty to listen on all interfaces. Set an interface address when the proxy must not accept connections elsewhere.</small>
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Reverse Proxy Listener</h2>
+                  <span class="badge badge-warning">Restart required</span>
                 </div>
-                <div class="setting">
-                  <label>Additional proxy server options:</label>
-                  <textarea rows="6" v-model="proxyOptionsJson"></textarea>
-                  <small class="help">Passed directly to Node's TCP/TLS server. Leave as `{}` unless you need a documented Node server option.</small>
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="field-label">Proxy Port</label>
+                    <input type="number" min="1" max="65535" v-model.number="config.port" placeholder="80">
+                    <span class="field-help">Commonly 80 for HTTP or 443 for HTTPS.</span>
+                  </div>
+                  <div class="field">
+                    <label class="field-label">Bind Hostname</label>
+                    <input type="text" v-model="config.hostname" placeholder="Leave empty for all interfaces">
+                  </div>
                 </div>
-                <fieldset>
-                <legend>Logging</legend>
-                <p class="help">Enable only what you need. Debug categories can produce substantial output.</p>
-                <div v-for="(level, key) in config.logLevel" :key="key" style="border-bottom: 1px solid var(--borderColor);">
-                  <label class="row">
-                    {{ key }}
-                    <input type="checkbox" class="vt-toggle" v-model.number="config.logLevel[key]" :true-value="1" :false-value="0">
-                  </label>
+                <div class="field">
+                  <label class="field-label">Trusted Proxy IPs (one IP or CIDR per line)</label>
+                  <textarea rows="3" v-model="trustedProxyIpsText" placeholder="127.0.0.1"></textarea>
+                  <span class="field-help">Clients matching these IPs/CIDRs are trusted to supply real client IP headers.</span>
                 </div>
-                </fieldset>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">TLS (HTTPS)</h2>
+                  <span class="badge badge-warning">Restart required</span>
+                </div>
+                <label class="toggle-row">
+                  <div class="toggle-row-text">
+                    <div class="toggle-row-title">Enable TLS</div>
+                    <div class="toggle-row-desc">Terminate HTTPS connections using local certificate files.</div>
+                  </div>
+                  <input type="checkbox" class="switch" v-model="config.tls">
+                </label>
+                <div class="grid-2" style="margin-top: 12px;">
+                  <div class="field">
+                    <label class="field-label">TLS Key Path</label>
+                    <input type="text" v-model="config.key" :disabled="!config.tls" placeholder="privkey.pem">
+                  </div>
+                  <div class="field">
+                    <label class="field-label">TLS Cert Path</label>
+                    <input type="text" v-model="config.cert" :disabled="!config.tls" placeholder="fullchain.pem">
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Global IP Access Lists</h2>
+                </div>
+                <label class="toggle-row">
+                  <div class="toggle-row-text">
+                    <div class="toggle-row-title">Enable Whitelist</div>
+                    <div class="toggle-row-desc">Allow only matching client IPs or CIDRs.</div>
+                  </div>
+                  <input type="checkbox" class="switch" :checked="Boolean(config.whitelist)" @change="config.whitelist = $event.target.checked ? (config.whitelist || 'ip-whitelist.conf') : null">
+                </label>
+                <div class="field" style="margin-top: 8px; margin-bottom: 16px;">
+                  <label class="field-label">Whitelist File Path</label>
+                  <input type="text" v-model="config.whitelist" placeholder="ip-whitelist.conf">
+                </div>
+
+                <label class="toggle-row">
+                  <div class="toggle-row-text">
+                    <div class="toggle-row-title">Enable Blacklist</div>
+                    <div class="toggle-row-desc">Deny matching client IPs or CIDRs.</div>
+                  </div>
+                  <input type="checkbox" class="switch" :checked="Boolean(config.blacklist)" @change="config.blacklist = $event.target.checked ? (config.blacklist || 'ip-blacklist.conf') : null">
+                </label>
+                <div class="field" style="margin-top: 8px;">
+                  <label class="field-label">Blacklist File Path</label>
+                  <input type="text" v-model="config.blacklist" placeholder="ip-blacklist.conf">
+                </div>
+              </div>
+
+              <details class="accordion">
+                <summary>Advanced Global Settings &amp; Logging</summary>
+                <div class="accordion-body">
+                  <div class="field">
+                    <label class="field-label">Additional Proxy Server Options (JSON)</label>
+                    <textarea rows="5" v-model="proxyOptionsJson"></textarea>
+                    <span class="field-help">Passed to Node's HTTP/TLS server. Leave as <code>{}</code> unless needed.</span>
+                  </div>
+
+                  <div class="field" v-if="config.logLevel">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+                      <label class="field-label" style="margin:0;">Log Categories</label>
+                      <div style="display:flex; gap:6px;">
+                        <button type="button" class="btn btn-sm" @click="setAllLogLevels(1)">Enable All</button>
+                        <button type="button" class="btn btn-sm" @click="setAllLogLevels(0)">Disable All</button>
+                      </div>
+                    </div>
+                    <div class="grid-2">
+                      <label v-for="(level, key) in config.logLevel" :key="key" class="toggle-row">
+                        <span class="toggle-row-title" style="font-size: 13px; font-family: var(--font-mono);">{{ key }}</span>
+                        <input type="checkbox" class="switch" v-model.number="config.logLevel[key]" :true-value="1" :false-value="0">
+                      </label>
+                    </div>
+                  </div>
+                </div>
               </details>
+            </div>
 
-              <br>
-            </form>
-          </div>
+            <div v-else class="card json-editor-card">
+              <div class="card-header">
+                <h2 class="card-title">Raw config.json</h2>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-sm" @click="formatConfigJson">Format</button>
+                  <button type="button" class="btn btn-sm" @click="copyText(configJson, 'Copied config JSON')">Copy</button>
+                </div>
+              </div>
+              <div class="field">
+                <textarea
+                  class="json-textarea"
+                  v-model="configJson"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocapitalize="off"
+                ></textarea>
+              </div>
+            </div>
+          </section>
 
-          <div v-if="advancedConfig">
-            <textarea v-model="configJson" rows="40" style="width:100%; font-family:monospace;"></textarea>
-          </div>
+          <!-- Whitelist / Blacklist Views -->
+          <section v-if="view === 'whitelist' || view === 'blacklist'">
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">
+                  <span>{{ view === 'whitelist' ? 'Global Whitelist' : 'Global Blacklist' }}</span>
+                  <span class="badge">{{ activeListRuleCount }} active rules</span>
+                </h1>
+                <p class="page-subtitle">
+                  Editing <code>{{ listPath || (view === 'whitelist' ? 'ip-whitelist.conf' : 'ip-blacklist.conf') }}</code> — one IP address or CIDR range per line. Lines starting with <code>#</code> are comments.
+                </p>
+              </div>
+            </div>
+            <div class="card">
+              <div class="field">
+                <label class="field-label">Entries</label>
+                <textarea
+                  v-if="view === 'whitelist'"
+                  rows="20"
+                  v-model="whitelist"
+                  placeholder="# Example&#10;127.0.0.1&#10;192.168.1.0/24"
+                ></textarea>
+                <textarea
+                  v-else
+                  rows="20"
+                  v-model="blacklist"
+                  placeholder="# Example&#10;203.0.113.0/24"
+                ></textarea>
+              </div>
+            </div>
+          </section>
 
-          <footer id="actions">
-            <button @click="toggleAdvancedConfig">{{ advancedConfig ? 'Form Mode' : 'Advanced Mode' }}</button>
-            <button class="btn-primary" @click="saveConfig">Save</button>
-          </footer>
-        </template>
+          <!-- Service Editor View -->
+          <section v-if="view === 'service'">
+            <button type="button" class="breadcrumb" @click="navigate('services')">
+              <span>← Back to Services</span>
+            </button>
 
-        <!-- Whitelist -->
-        <form v-if="connected && view==='whitelist'" @submit.prevent="saveWhitelist">
-          <h2>Whitelist</h2>
-          <label>Content:<textarea rows="32" v-model="whitelist"></textarea></label>
-          <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
-        </form>
-
-        <!-- Blacklist -->
-        <form v-if="connected && view==='blacklist'" @submit.prevent="saveBlacklist">
-          <h2>Blacklist</h2>
-          <label>Content:<textarea rows="32" v-model="blacklist"></textarea></label>
-          <div id="actions"><button class="btn-primary" type="submit">Save</button></div>
-        </form>
-
-        <!-- Service -->
-        <template v-if="connected && view==='service'">
-          <template v-if="!advancedService">
-            <form>
-              <h1 class="service-title">
-                <div class="detail">Service</div>
-                {{currService.name||'New service'}}
-                <label class="detail" style="float:right;">
-                  {{currService.config.enabled !== false ? 'Enabled' : 'Disabled'}}<br>
-                  <input type="checkbox" class="vt-toggle" :checked="currService.config.enabled !== false" @change="currService.config.enabled = $event.target.checked">
+            <div class="page-header">
+              <div class="page-header-top">
+                <h1 class="page-title">
+                  <span>{{ currService.name === '_defaults' ? 'Service Defaults' : (currService.name || 'New Service') }}</span>
+                  <span v-if="currService.name && currService.name !== '_defaults' && currService.name.startsWith('_')" class="badge badge-warning">Draft</span>
+                </h1>
+                <label v-if="originalServiceName !== '_defaults'" class="status-switch">
+                  <span>{{ currService.config.enabled !== false ? 'Enabled' : 'Disabled' }}</span>
+                  <input
+                    type="checkbox"
+                    class="switch"
+                    :checked="currService.config.enabled !== false"
+                    @change="currService.config.enabled = $event.target.checked"
+                  >
                 </label>
-              </h1>
+              </div>
+              <p class="page-subtitle">
+                {{ originalServiceName === '_defaults' ? 'Default settings inherited by all services unless overridden.' : 'Configure routing, upstream target, authentication, and headers.' }}
+              </p>
+            </div>
 
-              <fieldset>
-                <legend>
-                  <h3>Proxied service</h3>
-                </legend>
-                <label>
-                  Name:<input type="text" v-model="currService.name" :disabled="originalServiceName === '_defaults'" placeholder="Service name" pattern="^[a-zA-Z0-9-_]+$" required title="Only letters, numbers, dashes and underscores are allowed" />
-                  <div class="detail">Services names prefixed with _ are considered drafts.</div>
-                </label>
-  
-                <label v-if="originalServiceName !== '_defaults'">Hostnames:
-                  <textarea v-model="hostnames" rows="3" style="width:100%; font-family:monospace;"></textarea>
-                  <div class="detail">Incoming traffic matching these hostnames will be routed to this service</div>
-                </label>
-              </fieldset>
+            <div v-if="!advancedService">
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Identity &amp; Routing</h2>
+                </div>
+                <div class="field">
+                  <label class="field-label">Service Name</label>
+                  <input
+                    type="text"
+                    v-model="currService.name"
+                    :disabled="originalServiceName === '_defaults'"
+                    placeholder="e.g. jellyfin"
+                    pattern="^[a-zA-Z0-9_-]+$"
+                    required
+                  >
+                  <span class="field-help">Letters, numbers, dashes, and underscores only. Names starting with <code>_</code> are treated as drafts.</span>
+                </div>
+                <div class="field" v-if="originalServiceName !== '_defaults'">
+                  <label class="field-label">Proxy Hostnames (one per line)</label>
+                  <textarea v-model="hostnames" rows="3" placeholder="app.example.com&#10;*.app.example.com"></textarea>
+                  <span class="field-help">Incoming requests matching these hostnames route to this service.</span>
+                </div>
+              </div>
 
-              <fieldset>
-                <legend>
-                  <h3>Target Server</h3>
-                </legend>
-                <label>Service Host:
-                  <small class="detail">This is where your service is running at</small>
-                  <input type="text" v-model="currService.config.serverHostname">
-                </label>
-                <label>Service Port:<input type="number" v-model.number="currService.config.serverPort"></label>
-	                <label>
-	                  <input type="checkbox" v-model="currService.config.useTls"> Use TLS
-	                  <small>(Enable TLS if this service is running on HTTPS)</small>
-	                </label>
-	                <label>
-	                  <input type="checkbox" :checked="currService.config.rejectUnauthorized !== false" @change="currService.config.rejectUnauthorized = $event.target.checked" :disabled="!currService.config.useTls"> Verify upstream TLS certificate
-	                  <small>(Disable only for intentionally trusted self-signed or internal certificates)</small>
-	                </label>
-	              </fieldset>
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Destination</h2>
+                  <div v-if="originalServiceName !== '_defaults'" class="segmented">
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: serviceRoutingMode === 'upstream' }"
+                      @click="setRoutingMode('upstream')"
+                    >Upstream Server</button>
+                    <button
+                      type="button"
+                      class="segmented-btn"
+                      :class="{ active: serviceRoutingMode === 'redirect' }"
+                      @click="setRoutingMode('redirect')"
+                    >302 Redirect</button>
+                  </div>
+                </div>
 
-              <fieldset>
-                <legend>
-                  <h3>Authentication</h3>
-                </legend>
-                <label class="row">Enable Authentication<input type="checkbox" class="vt-toggle" v-model="currService.config.auth"></label>
-                <small>
-                  Protect this service from unauthorized access.<br>
-                  If enabled, users will be prompted for credentials to access this service.
-                </small>
+                <template v-if="serviceRoutingMode === 'redirect' && originalServiceName !== '_defaults'">
+                  <div class="field">
+                    <label class="field-label">Redirect URL (302)</label>
+                    <input type="url" v-model="currService.config.redirect" placeholder="https://example.com">
+                    <span class="field-help">Return a 302 redirect immediately without contacting an upstream server.</span>
+                  </div>
+                </template>
 
-                <br>
-                
-                <div v-if="currService.config.auth">
-                  <label>Authentication methods:
-                    <select multiple size="4" v-model="authTypes" @change="applyAuthTypes">
-                      <option value="form">Login page (cookies)</option>
-                      <option value="cookies">Login page (explicit cookies)</option>
-                      <option value="basic">Basic Auth (WWW-Authenticate)</option>
-                      <option value="custom-header">Custom header</option>
-                    </select>
-                    <small class="help">Select one or more methods. When several are selected, access is granted when any method succeeds. Hold Command/Ctrl to select multiple.</small>
+                <template v-else>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label class="field-label">Target Hostname</label>
+                      <input type="text" v-model="currService.config.serverHostname" placeholder="127.0.0.1">
+                    </div>
+                    <div class="field">
+                      <label class="field-label">Target Port</label>
+                      <input type="number" min="1" max="65535" v-model.number="currService.config.serverPort" placeholder="8080">
+                    </div>
+                  </div>
+                  <label class="toggle-row">
+                    <div class="toggle-row-text">
+                      <div class="toggle-row-title">Use TLS (HTTPS)</div>
+                      <div class="toggle-row-desc">Connect to the upstream server over HTTPS.</div>
+                    </div>
+                    <input type="checkbox" class="switch" v-model="currService.config.useTls">
                   </label>
-                  
-                  <div v-if="authTypes.length">
-                    Type of Credentials:
-                    <!-- <label style="display: inline-block;"><input type="radio" name="authPasswordType" value="single_pw" :checked="getPasswordType() === 'single_pw'" @change="setPasswordType('single_pw')"> Password</label>
-                    <label style="display: inline-block;"><input type="radio" name="authPasswordType" value="multiple_pw" :checked="getPasswordType() === 'multiple_pw'" @change="setPasswordType('multiple_pw')"> Multiple Passwords</label>
-                    <label style="display: inline-block;"><input type="radio" name="authPasswordType" value="multiple_user_pw" :checked="getPasswordType() === 'multiple_user_pw'" @change="setPasswordType('multiple_user_pw')"> User & Password</label> -->
-                    
-                    <select :value="getPasswordType()" @change="setPasswordType($event.target.value)">
-                      <option value="single_pw">Single password</option>
-                      <option value="multiple_pw">Multiple password</option>
-                      <option value="multiple_user_pw">User & Password</option>
-                    </select>
-                    <small class="detail warning">⚠️ Changing Type will clear existing passwords</small>
+                  <label class="toggle-row">
+                    <div class="toggle-row-text">
+                      <div class="toggle-row-title">Verify Upstream TLS Certificate</div>
+                      <div class="toggle-row-desc">Disable only for intentionally trusted self-signed or internal certificates.</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      class="switch"
+                      :checked="currService.config.rejectUnauthorized !== false"
+                      @change="currService.config.rejectUnauthorized = $event.target.checked"
+                      :disabled="!currService.config.useTls"
+                    >
+                  </label>
+                </template>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2 class="card-title">Authentication</h2>
+                </div>
+                <label class="toggle-row">
+                  <div class="toggle-row-text">
+                    <div class="toggle-row-title">Require Authentication</div>
+                    <div class="toggle-row-desc">Protect this service from unauthorized access.</div>
+                  </div>
+                  <input type="checkbox" class="switch" v-model="currService.config.auth">
+                </label>
+
+                <div v-if="currService.config.auth" style="margin-top: 16px;">
+                  <div class="field">
+                    <label class="field-label">Authentication Methods</label>
+                    <div class="pill-group">
+                      <label class="pill-check" :class="{ checked: authTypes.includes('form') }">
+                        <input type="checkbox" value="form" v-model="authTypes" @change="applyAuthTypes">
+                        <span>Login page (cookies)</span>
+                      </label>
+                      <label class="pill-check" :class="{ checked: authTypes.includes('cookies') }">
+                        <input type="checkbox" value="cookies" v-model="authTypes" @change="applyAuthTypes">
+                        <span>Explicit cookies</span>
+                      </label>
+                      <label class="pill-check" :class="{ checked: authTypes.includes('basic') }">
+                        <input type="checkbox" value="basic" v-model="authTypes" @change="applyAuthTypes">
+                        <span>Basic Auth</span>
+                      </label>
+                      <label class="pill-check" :class="{ checked: authTypes.includes('custom-header') }">
+                        <input type="checkbox" value="custom-header" v-model="authTypes" @change="applyAuthTypes">
+                        <span>Custom header</span>
+                      </label>
+                    </div>
+                    <span class="field-help">Select one or more methods. Access is granted when any selected method succeeds.</span>
                   </div>
 
                   <template v-if="authTypes.length">
-                    <div id="auth-password" style="margin-top:1rem;">
-                      <template v-if="getPasswordType() === 'single_pw'">
-                        <label>Password:
-                          <input type="text" v-model="currService.config.authPassword">
-                        </label>
-                      </template>
-                    
-                      <template v-if="getPasswordType() === 'multiple_pw'">
-                        <div v-for="(pass, index) in currService.config.authPassword" :key="index" style="margin-bottom:0.5rem; display:flex; align-items:center; gap:0.5rem;">
-                          <label>
-                            Password {{ index + 1 }}:
-                            <input type="text" v-model="currService.config.authPassword[index]">
-                          </label>
-                          <button type="button" @click="currService.config.authPassword.splice(index, 1)">Remove</button>
-                        </div>
-                        <button type="button" @click="currService.config.authPassword.push('')">Add Password</button>
-                      </template>
-                    
-                      <!-- Multiple users & passwords -->
-                      <template v-if="getPasswordType() === 'multiple_user_pw'">
-                        <div v-for="(pass, user) in currService.config.authPassword" :key="user" style="margin-bottom:0.5rem; display:flex; align-items:center; gap:0.5rem;">
-                          <label>
-                            User:
-                            <input type="text" :value="user" @input="renameUser($event.target.value, user)">
-                          </label>
-                          <label>
-                            Pass:
-                            <input type="text" v-model="currService.config.authPassword[user]">
-                          </label>
-                          <button type="button" @click="removeUser(user)">Remove</button>
-                        </div>
-                        <button type="button" @click="addUser()">Add User</button>
-                      </template>
+                    <div class="field">
+                      <label class="field-label">Credential Mode</label>
+                      <select :value="getPasswordType()" @change="setPasswordType($event.target.value)">
+                        <option value="single_pw">Single password</option>
+                        <option value="multiple_pw">Multiple passwords</option>
+                        <option value="multiple_user_pw">Users &amp; passwords</option>
+                      </select>
+                      <span class="field-warning">Changing credential mode clears the current password entries.</span>
                     </div>
 
-                    <label v-if="authTypes.includes('custom-header')">Custom auth header:
+                    <div v-if="getPasswordType() === 'single_pw'" class="field">
+                      <label class="field-label">Password</label>
+                      <input type="text" v-model="currService.config.authPassword" placeholder="Enter shared password">
+                    </div>
+
+                    <div v-if="getPasswordType() === 'multiple_pw'" class="field">
+                      <label class="field-label">Passwords</label>
+                      <div v-for="(pass, index) in currService.config.authPassword" :key="index" class="row-editor">
+                        <input type="text" class="grow" v-model="currService.config.authPassword[index]" :placeholder="'Password ' + (index + 1)">
+                        <button type="button" class="btn btn-sm" @click="currService.config.authPassword.splice(index, 1)">Remove</button>
+                      </div>
+                      <button type="button" class="btn btn-sm" @click="currService.config.authPassword.push('')">+ Add Password</button>
+                    </div>
+
+                    <div v-if="getPasswordType() === 'multiple_user_pw'" class="field">
+                      <label class="field-label">Users &amp; Passwords</label>
+                      <div v-for="(row, index) in userPasswordRows" :key="index" class="row-editor">
+                        <input type="text" class="grow" v-model="row.user" placeholder="Username">
+                        <input type="text" class="grow" v-model="row.pass" placeholder="Password">
+                        <button type="button" class="btn btn-sm" @click="removeUser(index)">Remove</button>
+                      </div>
+                      <button type="button" class="btn btn-sm" @click="addUser">+ Add User</button>
+                    </div>
+
+                    <div class="field" v-if="authTypes.includes('custom-header')">
+                      <label class="field-label">Custom Auth Header</label>
                       <input type="text" v-model="currService.config.customAuthHeader" placeholder="X-HTTP-Reverse-Proxy-Authorization">
-                      <small class="help">The incoming header whose value is checked against the configured credential.</small>
-                    </label>
-                    <label v-if="authTypes.includes('form') || authTypes.includes('cookies')">Auth cookie name:
-                      <input type="text" v-model="currService.config.authCookie" placeholder="HTTP-Reverse-Proxy-Authorization">
-                    </label>
-                    <label v-if="authTypes.includes('form') || authTypes.includes('cookies')">Cookie lifetime (seconds):
-                      <input type="number" min="1" v-model.number="currService.config.cookieMaxAge">
-                      <small class="help">How long a successful login remains valid before the user must log in again.</small>
+                    </div>
+
+                    <div class="grid-2" v-if="authTypes.includes('form') || authTypes.includes('cookies')">
+                      <div class="field">
+                        <label class="field-label">Auth Cookie Name</label>
+                        <input type="text" v-model="currService.config.authCookie" placeholder="HTTP-Reverse-Proxy-Authorization">
+                      </div>
+                      <div class="field">
+                        <label class="field-label">Cookie Lifetime (seconds)</label>
+                        <input type="number" min="1" v-model.number="currService.config.cookieMaxAge" placeholder="86400">
+                      </div>
+                    </div>
+
+                    <label class="toggle-row" v-if="authTypes.includes('form') || authTypes.includes('cookies')">
+                      <div class="toggle-row-text">
+                        <div class="toggle-row-title">Secure Auth Cookies</div>
+                        <div class="toggle-row-desc">Send auth cookies with the <code>Secure</code> attribute (requires HTTPS).</div>
+                      </div>
+                      <input type="checkbox" class="switch" v-model="currService.config.secureCookies">
                     </label>
                   </template>
                 </div>
-              </fieldset>
+              </div>
 
-                <details class="advanced-panel">
-                  <summary>Advanced service settings</summary>
-                  <p class="help">Most services need only the fields above. These options are applied to this service and override the service defaults when set.</p>
-
-                  <div class="setting">
-                    <label>Supported HTTP versions (one per line):</label>
-                    <textarea rows="3" v-model="supportedVersionsText"></textarea>
-                    <small class="help">Requests using another HTTP version are refused. Keep `HTTP/1.1` unless you have a specific compatibility requirement.</small>
+              <details class="accordion">
+                <summary>Advanced Service Settings</summary>
+                <div class="accordion-body">
+                  <div class="grid-2">
+                    <div class="field">
+                      <label class="field-label">Real Client IP Header</label>
+                      <input type="text" v-model="currService.config.realIpHeader" placeholder="CF-Connecting-IP">
+                    </div>
+                    <div class="field">
+                      <label class="field-label">Force Request URI</label>
+                      <input type="text" v-model="currService.config.forceUri" placeholder="Leave empty to preserve URI">
+                    </div>
                   </div>
 
-                  <div class="setting">
-                    <label>Real client IP header:</label>
-                    <input type="text" v-model="currService.config.realIpHeader" placeholder="CF-Connecting-IP">
-                    <small class="help">Use this when a trusted proxy (such as Cloudflare) forwards the original client IP. Do not trust a header that untrusted clients can set.</small>
+                  <div class="grid-2">
+                    <div class="field">
+                      <label class="field-label">Service Whitelist File</label>
+                      <input type="text" v-model="currService.config.whitelist" placeholder="Inherit defaults">
+                    </div>
+                    <div class="field">
+                      <label class="field-label">Service Blacklist File</label>
+                      <input type="text" v-model="currService.config.blacklist" placeholder="Inherit defaults">
+                    </div>
                   </div>
 
-                  <div class="setting">
-                    <label>Service whitelist file:</label>
-                    <input type="text" v-model="currService.config.whitelist" placeholder="Leave empty to inherit defaults">
-                    <label>Service blacklist file:</label>
-                    <input type="text" v-model="currService.config.blacklist" placeholder="Leave empty to inherit defaults">
-                    <small class="help">Use these for access rules that apply only to this service. Paths are relative to the proxy folder.</small>
+                  <div class="field">
+                    <label class="field-label">Supported HTTP Versions (one per line)</label>
+                    <textarea rows="2" v-model="supportedVersionsText" placeholder="HTTP/1.1"></textarea>
                   </div>
 
-                  <div class="setting">
-                    <label>Force request URI:</label>
-                    <input type="text" v-model="currService.config.forceUri" placeholder="Leave empty to preserve the incoming URI">
-                    <small class="help">Replace every incoming request path before sending it upstream. This is useful for a service that expects a fixed endpoint.</small>
-                  </div>
-
-                  <div class="setting">
-                    <label>Redirect URL:</label>
-                    <input type="url" v-model="currService.config.redirect" placeholder="https://example.com">
-                    <small class="help">Return a 302 redirect without contacting the upstream server. Use this instead of target host/port for aliases and moved sites.</small>
-                  </div>
-
-                  <div class="setting">
-                    <label>Modified request headers:</label>
-                    <div v-for="(header, index) in modifiedHeaderRows" :key="index" class="array-editor">
-                      <input type="text" v-model="header.name" placeholder="Header name">
-                      <select v-model="header.type">
-                        <option value="string">Replace with text</option>
-                        <option value="true">Keep incoming value</option>
-                        <option value="null">Remove header</option>
+                  <div class="field">
+                    <label class="field-label">Modified Request Headers</label>
+                    <div v-for="(header, index) in modifiedHeaderRows" :key="index" class="row-editor">
+                      <input type="text" class="grow" v-model="header.name" placeholder="Header name">
+                      <select v-model="header.type" style="width: auto;">
+                        <option value="string">Replace</option>
+                        <option value="true">Keep</option>
+                        <option value="null">Remove</option>
                       </select>
-                      <input v-if="header.type === 'string'" type="text" v-model="header.value" placeholder="Header value or %{placeholder}">
-                      <button type="button" @click="modifiedHeaderRows.splice(index, 1)">Remove</button>
+                      <input v-if="header.type === 'string'" type="text" class="grow" v-model="header.value" placeholder="Value or %{placeholder}">
+                      <button type="button" class="btn btn-sm" @click="modifiedHeaderRows.splice(index, 1)">Remove</button>
                     </div>
-                    <button type="button" @click="modifiedHeaderRows.push({ name: '', type: 'string', value: '' })">Add header</button>
-                    <small class="help">Replace an incoming header, preserve it, or remove it. Text supports placeholders such as `%{serverOptions.serverHostname}`.</small>
+                    <button type="button" class="btn btn-sm" @click="modifiedHeaderRows.push({ name: '', type: 'string', value: '' })">+ Add Header</button>
                   </div>
 
-                  <div class="setting">
-                    <label>URI bypass responses:</label>
-                    <div v-for="(bypass, index) in bypassRows" :key="index" class="advanced-panel">
-                      <label>Path: <input type="text" v-model="bypass.path" placeholder="/robots.txt"></label>
-                      <label>Status code: <input type="number" min="100" max="599" v-model.number="bypass.statusCode"></label>
-                      <label>Status message: <input type="text" v-model="bypass.statusMessage" placeholder="OK"></label>
-                      <label>Response headers (JSON): <textarea rows="3" v-model="bypass.headersJson"></textarea></label>
-                      <label>Response body: <textarea rows="3" v-model="bypass.data"></textarea></label>
-                      <button type="button" @click="bypassRows.splice(index, 1)">Remove response</button>
+                  <div class="field">
+                    <label class="field-label">URI Bypass Responses</label>
+                    <div v-for="(bypass, index) in bypassRows" :key="index" class="sub-card">
+                      <div class="grid-2">
+                        <div class="field">
+                          <label class="field-label">Path</label>
+                          <input type="text" v-model="bypass.path" placeholder="/robots.txt">
+                        </div>
+                        <div class="field">
+                          <label class="field-label">Status Code</label>
+                          <input type="number" min="100" max="599" v-model.number="bypass.statusCode">
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label class="field-label">Status Message</label>
+                        <input type="text" v-model="bypass.statusMessage" placeholder="OK">
+                      </div>
+                      <div class="field">
+                        <label class="field-label">Response Headers (JSON)</label>
+                        <textarea rows="2" v-model="bypass.headersJson"></textarea>
+                      </div>
+                      <div class="field">
+                        <label class="field-label">Response Body</label>
+                        <textarea rows="2" v-model="bypass.data"></textarea>
+                      </div>
+                      <button type="button" class="btn btn-sm btn-danger" @click="bypassRows.splice(index, 1)">Remove Response</button>
                     </div>
-                    <button type="button" @click="bypassRows.push({ path: '/', statusCode: 200, statusMessage: 'OK', headersJson: '{}', data: '' })">Add bypass response</button>
-                    <small class="help">Return a local response for an exact path without contacting the upstream. This is useful for health checks, robots.txt, or small static responses.</small>
+                    <button type="button" class="btn btn-sm" @click="bypassRows.push({ path: '/', statusCode: 200, statusMessage: 'OK', headersJson: '{}', data: '' })">+ Add Bypass Response</button>
                   </div>
 
-                  <div class="setting">
-                    <label>Additional upstream server options:</label>
-                    <div v-for="(option, index) in upstreamOptionRows" :key="index" class="array-editor">
-                      <input type="text" v-model="option.name" placeholder="Option name">
-                      <select v-model="option.type">
+                  <div class="field">
+                    <label class="field-label">Additional Upstream Server Options</label>
+                    <div v-for="(option, index) in upstreamOptionRows" :key="index" class="row-editor">
+                      <input type="text" class="grow" v-model="option.name" placeholder="Option name">
+                      <select v-model="option.type" style="width: auto;">
                         <option value="string">Text</option>
                         <option value="number">Number</option>
-                        <option value="boolean">True/false</option>
+                        <option value="boolean">Boolean</option>
                         <option value="null">Null</option>
-                        <option value="json">JSON value</option>
+                        <option value="json">JSON</option>
                       </select>
-                      <input v-if="option.type !== 'null' && option.type !== 'boolean'" type="text" v-model="option.value" placeholder="Value">
-                      <input v-if="option.type === 'boolean'" type="checkbox" v-model="option.value">
-                      <button type="button" @click="upstreamOptionRows.splice(index, 1)">Remove</button>
+                      <input v-if="option.type !== 'null' && option.type !== 'boolean'" type="text" class="grow" v-model="option.value" placeholder="Value">
+                      <input v-if="option.type === 'boolean'" type="checkbox" class="switch" v-model="option.value">
+                      <button type="button" class="btn btn-sm" @click="upstreamOptionRows.splice(index, 1)">Remove</button>
                     </div>
-                    <button type="button" @click="upstreamOptionRows.push({ name: '', type: 'string', value: '' })">Add option</button>
-                    <small class="help">These values are passed to Node when opening the upstream connection. Use only documented Node connection options; most services need none.</small>
+                    <button type="button" class="btn btn-sm" @click="upstreamOptionRows.push({ name: '', type: 'string', value: '' })">+ Add Option</button>
                   </div>
-                </details>
-            </form>
-          </template>
-          <template v-if="advancedService">
-            <textarea v-model="serviceJson" rows="40" style="width:100%; height: 100%; font-family:monospace;"></textarea>
-          </template>
-          <footer>
-            <button @click="toggleAdvancedService">{{ advancedService?'Form Mode':'JSON Mode' }}</button>
-            <button v-if="originalServiceName !== '_defaults' && currService.name !== '_defaults'" class="btn-danger" @click="deleteService">Delete</button>
-            <button type="button" @click="duplicateService">Duplicate</button>
-            <button class="btn-primary" @click="saveService">Save</button>
-          </footer>
-        </template>
+                </div>
+              </details>
+            </div>
+
+            <div v-else class="card json-editor-card">
+              <div class="card-header">
+                <h2 class="card-title">Raw Service JSON</h2>
+                <div style="display:flex; gap:8px;">
+                  <button type="button" class="btn btn-sm" @click="formatServiceJson">Format</button>
+                  <button type="button" class="btn btn-sm" @click="copyText(serviceJson, 'Copied service JSON')">Copy</button>
+                </div>
+              </div>
+              <div class="field">
+                <textarea
+                  class="json-textarea"
+                  v-model="serviceJson"
+                  spellcheck="false"
+                  autocomplete="off"
+                  autocapitalize="off"
+                ></textarea>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sticky Footer Actions -->
+        <div v-if="view === 'config'" class="action-bar">
+          <div class="action-bar-group">
+            <button type="button" class="btn" @click="toggleAdvancedConfig">
+              {{ advancedConfig ? 'Form Mode' : 'JSON Mode' }}
+            </button>
+          </div>
+          <div class="action-bar-group">
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="saveConfig">
+              {{ busy ? 'Saving...' : 'Save Config' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="view === 'whitelist'" class="action-bar">
+          <div></div>
+          <div class="action-bar-group">
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="saveWhitelist">
+              {{ busy ? 'Saving...' : 'Save Whitelist' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="view === 'blacklist'" class="action-bar">
+          <div></div>
+          <div class="action-bar-group">
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="saveBlacklist">
+              {{ busy ? 'Saving...' : 'Save Blacklist' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="view === 'service'" class="action-bar">
+          <div class="action-bar-group">
+            <button type="button" class="btn" @click="toggleAdvancedService">
+              {{ advancedService ? 'Form Mode' : 'JSON Mode' }}
+            </button>
+            <button type="button" class="btn" :disabled="busy" @click="duplicateService">Duplicate</button>
+            <button
+              v-if="originalServiceName !== '_defaults'"
+              type="button"
+              class="btn btn-danger"
+              :disabled="busy"
+              @click="deleteService"
+            >Delete</button>
+          </div>
+          <div class="action-bar-group">
+            <button type="button" class="btn btn-primary" :disabled="busy" @click="saveService">
+              {{ busy ? 'Saving...' : 'Save Service' }}
+            </button>
+          </div>
+        </div>
       </main>
     </div>
-  </div>
 
+    <div v-if="toastMessage" class="toast" role="status">{{ toastMessage }}</div>
+  </div>
   <!-- /admin-template -->
 
   <script type="module">
     import { createApp } from '/assets/vue.js';
+
     createApp({
       render,
       data() {
-	        return {
-	          isSidebarCollapsed: false,
-	          isSidebarOpen: false,
-	          view: 'services',
-	          hostnames: '',
-	          loginPassword: '',
-	          adminPasswordInput: '',
-	          connected: false,
-	          authChecked: false,
-	          
-	          config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '' },
-	          services: [],
-          
+        return {
+          isMobileSidebarOpen: false,
+          isDesktopSidebarCollapsed: false,
+          view: 'services',
+          serviceSearch: '',
+          serviceFilter: 'all',
+
+          authChecked: false,
+          connected: false,
+          busy: false,
+          loginPassword: '',
+          showLoginPassword: false,
+          showAdminPassword: false,
+          adminPasswordInput: '',
+
+          config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '', trustedProxyIps: [] },
+          trustedProxyIpsText: '',
+          proxyOptionsJson: '{}',
+          configJson: '',
+          advancedConfig: false,
+
+          services: [],
           currService: { name: '', config: {} },
           originalServiceName: '',
           originalServiceConfig: {},
-          whitelist: '',
-          blacklist: '',
-          
-          advancedConfig: false,
-          advancedService: false,
-          configJson: '',
-          proxyOptionsJson: '{}',
-          serviceJson: '',
+          serviceRoutingMode: 'upstream',
+          hostnames: '',
           supportedVersionsText: '',
           authTypes: [],
           modifiedHeaderRows: [],
           upstreamOptionRows: [],
           bypassRows: [],
-          errorMessage: ''
+          userPasswordRows: [],
+          serviceJson: '',
+          advancedService: false,
+
+          whitelist: '',
+          blacklist: '',
+          listPath: '',
+
+          errorMessage: '',
+          toastMessage: '',
+          toastTimer: null,
         };
       },
+      computed: {
+        sortedServices() {
+          return [...this.services].sort((a, b) => {
+            if (a.name === '_defaults') return -1;
+            if (b.name === '_defaults') return 1;
+            return a.name.localeCompare(b.name);
+          });
+        },
+        filteredSidebarServices() {
+          const q = this.serviceSearch.trim().toLowerCase();
+          if (!q) return this.sortedServices;
+          return this.sortedServices.filter(s =>
+            s.name.toLowerCase().includes(q) ||
+            (s.config.proxyHostnames || []).some(h => h.toLowerCase().includes(q))
+          );
+        },
+        filteredDashboardServices() {
+          return this.filteredSidebarServices.filter(s => {
+            if (this.serviceFilter === 'enabled') return !s.name.startsWith('_') && s.config.enabled !== false;
+            if (this.serviceFilter === 'disabled') return !s.name.startsWith('_') && s.config.enabled === false;
+            if (this.serviceFilter === 'draft') return s.name.startsWith('_');
+            return true;
+          });
+        },
+        serviceStats() {
+          let enabled = 0;
+          let drafts = 0;
+          let protectedCount = 0;
+          for (const s of this.services) {
+            if (s.name.startsWith('_')) drafts += 1;
+            else if (s.config.enabled !== false) enabled += 1;
+            if (s.config.auth) protectedCount += 1;
+          }
+          return { total: this.services.length, enabled, drafts, protectedCount };
+        },
+        activeListRuleCount() {
+          const text = this.view === 'whitelist' ? this.whitelist : this.blacklist;
+          return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).length;
+        },
+      },
       async mounted() {
+        window.addEventListener('keydown', this.onKeyDown);
         await this.checkSession();
       },
-	      methods: {
-	        async checkSession() {
-	          try {
-	            const response = await fetch('/api/session', { credentials: 'same-origin' });
-	            if (response.ok) {
-	              this.connected = true;
-	              await this.loadServices();
-	              await this.loadConfig();
-	            }
-	          } catch {}
-	          this.authChecked = true;
-	        },
-	        async login() {
-	          this.errorMessage = '';
-	          try {
-	            const response = await fetch('/api/login', {
-	              method: 'POST',
-	              credentials: 'same-origin',
-	              headers: { 'Content-Type': 'application/json' },
-	              body: JSON.stringify({ password: this.loginPassword }),
-	            });
-	            if (!response.ok) {
-	              const body = await response.json().catch(() => ({}));
-	              this.errorMessage = body.error || `Sign in failed (${response.status})`;
-	              return;
-	            }
-	            this.loginPassword = '';
-	            this.connected = true;
-	            await this.loadServices();
-	            await this.loadConfig();
-	          } catch (error) {
-	            this.errorMessage = error.message || 'Sign in failed';
-	          }
-	        },
-	        async logout() {
-	          try {
-	            await fetch('/api/logout', {
-	              method: 'POST',
-	              credentials: 'same-origin',
-	              headers: { 'Content-Type': 'application/json' },
-	              body: '{}',
-	            });
-	          } catch {}
-	          this.connected = false;
-	          this.services = [];
-	          this.view = 'services';
-	          this.errorMessage = '';
-	        },
-	        async apiFetch(url, options = {}) {
-	          this.errorMessage = '';
-	          try {
-	            const headers = new Headers(options.headers || {});
-	            const response = await fetch(url, { credentials: 'same-origin', ...options, headers });
-	            if (response.status === 401) {
-	              this.connected = false;
-	              this.errorMessage = 'Session expired. Please sign in again.';
-	              return null;
-	            }
-	            if (!response.ok) {
-	              const body = await response.json().catch(() => ({}));
-	              this.errorMessage = body.error || `Request failed with status ${response.status}`;
-	              return null;
-	            }
-	            return response;
-	          } catch (error) {
-	            this.errorMessage = error.message || 'Request failed';
-	            return null;
-	          }
-	        },
-	        toggleSidebar() {
-	          this.isSidebarCollapsed = !this.isSidebarCollapsed;
-	          if (window.innerWidth <= 768) this.isSidebarOpen = !this.isSidebarOpen;
-	        },
-
-	        async loadConfig() {
-	          const res = await this.apiFetch('/api/config');
-	          if (!res) return;
-	          const d = await res.json();
-	          this.config = d;
-	          this.adminPasswordInput = d.adminPassword || d.adminToken || '';
-	          this.configJson = JSON.stringify(d, null, 2);
-	          this.proxyOptionsJson = JSON.stringify(d.additionalProxyServerOptions || {}, null, 2);
+      unmounted() {
+        window.removeEventListener('keydown', this.onKeyDown);
+      },
+      methods: {
+        onKeyDown(event) {
+          if (event.key === 'Escape' && this.isMobileSidebarOpen) {
+            this.isMobileSidebarOpen = false;
+            return;
+          }
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && this.connected) {
+            if (this.view === 'service') {
+              event.preventDefault();
+              this.saveService();
+            } else if (this.view === 'config') {
+              event.preventDefault();
+              this.saveConfig();
+            } else if (this.view === 'whitelist') {
+              event.preventDefault();
+              this.saveWhitelist();
+            } else if (this.view === 'blacklist') {
+              event.preventDefault();
+              this.saveBlacklist();
+            }
+          }
+        },
+        showToast(message) {
+          this.toastMessage = message;
+          if (this.toastTimer) clearTimeout(this.toastTimer);
+          this.toastTimer = setTimeout(() => {
+            this.toastMessage = '';
+          }, 3000);
+        },
+        async copyText(text, label) {
+          try {
+            await navigator.clipboard.writeText(text);
+            this.showToast(label || 'Copied to clipboard');
+          } catch {
+            this.errorMessage = 'Could not copy to clipboard';
+          }
+        },
+        toggleSidebar() {
+          if (window.innerWidth < 900) {
+            this.isMobileSidebarOpen = !this.isMobileSidebarOpen;
+          } else {
+            this.isDesktopSidebarCollapsed = !this.isDesktopSidebarCollapsed;
+          }
+        },
+        closeMobileSidebar() {
+          this.isMobileSidebarOpen = false;
+        },
+        navigate(targetView) {
+          this.errorMessage = '';
+          this.view = targetView;
+          this.closeMobileSidebar();
+        },
+        async checkSession() {
+          try {
+            const response = await fetch('/api/session', { credentials: 'same-origin' });
+            if (response.ok) {
+              this.connected = true;
+              await Promise.all([this.loadServices(), this.loadConfig()]);
+            }
+          } catch {}
+          this.authChecked = true;
+        },
+        async login() {
+          this.errorMessage = '';
+          this.busy = true;
+          try {
+            const response = await fetch('/api/login', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ password: this.loginPassword }),
+            });
+            if (!response.ok) {
+              const body = await response.json().catch(() => ({}));
+              this.errorMessage = body.error || `Sign in failed (${response.status})`;
+              return;
+            }
+            this.loginPassword = '';
+            this.connected = true;
+            await Promise.all([this.loadServices(), this.loadConfig()]);
+          } catch (error) {
+            this.errorMessage = error.message || 'Sign in failed';
+          } finally {
+            this.busy = false;
+          }
+        },
+        async logout() {
+          try {
+            await fetch('/api/logout', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            });
+          } catch {}
+          this.connected = false;
+          this.services = [];
+          this.view = 'services';
+          this.errorMessage = '';
+          this.closeMobileSidebar();
+        },
+        async apiFetch(url, options = {}) {
+          this.errorMessage = '';
+          try {
+            const headers = new Headers(options.headers || {});
+            const response = await fetch(url, { credentials: 'same-origin', ...options, headers });
+            if (response.status === 401) {
+              this.connected = false;
+              this.errorMessage = 'Session expired. Please sign in again.';
+              return null;
+            }
+            if (!response.ok) {
+              const body = await response.json().catch(() => ({}));
+              this.errorMessage = body.error || `Request failed with status ${response.status}`;
+              return null;
+            }
+            return response;
+          } catch (error) {
+            this.errorMessage = error.message || 'Request failed';
+            return null;
+          }
+        },
+        async loadConfig() {
+          const res = await this.apiFetch('/api/config');
+          if (!res) return;
+          const d = await res.json();
+          this.config = d;
+          this.adminPasswordInput = d.adminPassword || d.adminToken || '';
+          this.trustedProxyIpsText = Array.isArray(d.trustedProxyIps) ? d.trustedProxyIps.join('\n') : '';
+          this.configJson = JSON.stringify(d, null, 2);
+          this.proxyOptionsJson = JSON.stringify(d.additionalProxyServerOptions || {}, null, 2);
         },
         async editConfig() {
-          this.loadConfig();
+          this.navigate('config');
           this.advancedConfig = false;
-          this.view = 'config';
+          await this.loadConfig();
         },
-	        async saveConfig() {
-	          let body;
-	          if (this.advancedConfig) {
-	            try {
-	              body = JSON.parse(this.configJson);
-	            } catch {
-	              this.errorMessage = 'Global configuration must be valid JSON';
-	              return;
-	            }
-	          } else {
-	            try {
-	              body = {
-	                ...this.config,
-	                additionalProxyServerOptions: JSON.parse(this.proxyOptionsJson)
-	              };
-	              if (this.adminPasswordInput) {
-	                body.adminPassword = this.adminPasswordInput;
-	                delete body.adminToken;
-	              }
-	            } catch {
-	              this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
-	              return;
-	            }
-	          }
-	          const res = await this.apiFetch('/api/config', {
-	            method: 'PUT',
-	            headers: { 'Content-Type': 'application/json' },
-	            body: JSON.stringify(body)
-          });
-          if (!res) return;
-          this.view = 'services';
-          this.loadServices();
+        setAllLogLevels(val) {
+          if (!this.config.logLevel) return;
+          for (const key of Object.keys(this.config.logLevel)) {
+            this.config.logLevel[key] = val;
+          }
+        },
+        formatConfigJson() {
+          this.errorMessage = '';
+          try {
+            this.configJson = JSON.stringify(JSON.parse(this.configJson), null, 2);
+          } catch {
+            this.errorMessage = 'Global configuration must be valid JSON';
+          }
+        },
+        buildConfigPayload() {
+          const body = {
+            ...this.config,
+            trustedProxyIps: this.trustedProxyIpsText.split('\n').map(s => s.trim()).filter(Boolean),
+            additionalProxyServerOptions: JSON.parse(this.proxyOptionsJson || '{}'),
+          };
+          if (this.adminPasswordInput) {
+            body.adminPassword = this.adminPasswordInput;
+            delete body.adminToken;
+          }
+          if (!body.adminOrigin) delete body.adminOrigin;
+          return body;
+        },
+        async saveConfig() {
+          let body;
+          if (this.advancedConfig) {
+            try {
+              body = JSON.parse(this.configJson);
+            } catch {
+              this.errorMessage = 'Global configuration must be valid JSON';
+              return;
+            }
+          } else {
+            try {
+              body = this.buildConfigPayload();
+            } catch {
+              this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
+              return;
+            }
+          }
+          this.busy = true;
+          try {
+            const res = await this.apiFetch('/api/config', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            });
+            if (!res) return;
+            await this.loadConfig();
+            this.showToast('Global configuration saved');
+          } finally {
+            this.busy = false;
+          }
         },
         toggleAdvancedConfig() {
-		  this.errorMessage = '';
-		  if (this.advancedConfig) {
-			try {
-			  this.config = JSON.parse(this.configJson);
-			  this.adminPasswordInput = this.config.adminPassword || this.config.adminToken || '';
-			  this.proxyOptionsJson = JSON.stringify(this.config.additionalProxyServerOptions || {}, null, 2);
-			  this.advancedConfig = false;
-			} catch {
-			  this.errorMessage = 'Global configuration must be valid JSON';
-			}
-			return;
-		  }
-		  try {
-			this.config.additionalProxyServerOptions = JSON.parse(this.proxyOptionsJson);
-			if (this.adminPasswordInput) {
-			  this.config.adminPassword = this.adminPasswordInput;
-			  delete this.config.adminToken;
-			}
-			this.configJson = JSON.stringify(this.config, null, 2);
-			this.advancedConfig = true;
-		  } catch {
-			this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
-		  }
+          this.errorMessage = '';
+          if (this.advancedConfig) {
+            try {
+              const parsed = JSON.parse(this.configJson);
+              this.config = parsed;
+              this.adminPasswordInput = parsed.adminPassword || parsed.adminToken || '';
+              this.trustedProxyIpsText = Array.isArray(parsed.trustedProxyIps) ? parsed.trustedProxyIps.join('\n') : '';
+              this.proxyOptionsJson = JSON.stringify(parsed.additionalProxyServerOptions || {}, null, 2);
+              this.advancedConfig = false;
+            } catch {
+              this.errorMessage = 'Global configuration must be valid JSON';
+            }
+            return;
+          }
+          try {
+            this.configJson = JSON.stringify(this.buildConfigPayload(), null, 2);
+            this.advancedConfig = true;
+          } catch {
+            this.errorMessage = 'Additional Proxy Server Options must be valid JSON';
+          }
         },
-        
-	        async editWhitelist() {
-	          this.view = 'whitelist';
-	          const res = await this.apiFetch(`/api/whitelist`);
-	          if (!res) return;
-	          const d = await res.json();
-	          this.whitelist = d.content;
-	        },
-	        async editBlacklist() {
-	          this.view = 'blacklist';
-	          const res = await this.apiFetch(`/api/blacklist`);
-	          if (!res) return;
-	          const d = await res.json();
-	          this.blacklist = d.content;
-	        },
-	        async saveWhitelist() {
-	          const res = await this.apiFetch('/api/whitelist', {
-	            method: 'PUT',
-	            headers: { 'Content-Type': 'application/json' },
-	            body: JSON.stringify({ content: this.whitelist })
-          });
-          if (res) this.editWhitelist();
+        async editWhitelist() {
+          this.navigate('whitelist');
+          this.listPath = '';
+          const res = await this.apiFetch('/api/whitelist');
+          if (!res) return;
+          const d = await res.json();
+          this.listPath = d.path || '';
+          this.whitelist = d.content || '';
         },
-	        async saveBlacklist() {
-	          const res = await this.apiFetch('/api/blacklist', {
-	            method: 'PUT',
-	            headers: { 'Content-Type': 'application/json' },
-	            body: JSON.stringify({ content: this.blacklist })
-          });
-          if (res) this.editBlacklist();
+        async editBlacklist() {
+          this.navigate('blacklist');
+          this.listPath = '';
+          const res = await this.apiFetch('/api/blacklist');
+          if (!res) return;
+          const d = await res.json();
+          this.listPath = d.path || '';
+          this.blacklist = d.content || '';
         },
-
-	        async loadServices() {
-	          const res = await this.apiFetch('/api/services');
-	          if (!res) return;
-	          this.services = await res.json();
-            return res;
-	        },
-        async editService(name) {
-		  this.originalServiceName = name || '';
+        async saveWhitelist() {
+          this.busy = true;
+          try {
+            const res = await this.apiFetch('/api/whitelist', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: this.whitelist }),
+            });
+            if (res) {
+              this.showToast('Whitelist saved');
+              await this.editWhitelist();
+            }
+          } finally {
+            this.busy = false;
+          }
+        },
+        async saveBlacklist() {
+          this.busy = true;
+          try {
+            const res = await this.apiFetch('/api/blacklist', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: this.blacklist }),
+            });
+            if (res) {
+              this.showToast('Blacklist saved');
+              await this.editBlacklist();
+            }
+          } finally {
+            this.busy = false;
+          }
+        },
+        async loadServices() {
+          const res = await this.apiFetch('/api/services');
+          if (!res) return;
+          this.services = await res.json();
+          return res;
+        },
+        async quickToggleService(service, enabled) {
+          this.busy = true;
+          try {
+            const updated = JSON.parse(JSON.stringify(service));
+            updated.config.enabled = enabled;
+            const res = await this.apiFetch(`/api/services/${service.name}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(updated),
+            });
+            if (res) {
+              await this.loadServices();
+              this.showToast(`${service.name} ${enabled ? 'enabled' : 'disabled'}`);
+            }
+          } finally {
+            this.busy = false;
+          }
+        },
+        formatAuthSummary(authType) {
+          if (Array.isArray(authType)) return authType.join(', ') || 'enabled';
+          return authType || 'enabled';
+        },
+        setRoutingMode(mode) {
+          this.serviceRoutingMode = mode;
+          if (mode === 'upstream') {
+            this.currService.config.redirect = null;
+          }
+        },
+        editService(name) {
+          this.errorMessage = '';
+          this.originalServiceName = name || '';
           if (!name) {
             this.currService = {
-	              name: '',
-	              config: {
-	                enabled: false,
-	                proxyHostnames: [],
-	                serverHostname: '',
-	                serverPort: null,
-	                useTls: false,
+              name: '',
+              config: {
+                enabled: false,
+                proxyHostnames: [],
+                serverHostname: '',
+                serverPort: null,
+                useTls: false,
+                rejectUnauthorized: true,
+                auth: false,
                 authType: '',
                 authPassword: '',
                 supportedVersions: ['HTTP/1.1'],
-	                rejectUnauthorized: true,
-	                realIpHeader: '',
-	                whitelist: '',
-	                blacklist: '',
-	                customAuthHeader: 'X-HTTP-Reverse-Proxy-Authorization',
-	                authCookie: 'HTTP-Reverse-Proxy-Authorization',
-	                cookieMaxAge: 86400,
-	                forceUri: null,
-	                redirect: null,
-	                modifiedHeaders: {},
-	                uriBypass: {},
-	                additionalServerOptions: {}
-              }
+                realIpHeader: '',
+                whitelist: '',
+                blacklist: '',
+                customAuthHeader: 'X-HTTP-Reverse-Proxy-Authorization',
+                authCookie: 'HTTP-Reverse-Proxy-Authorization',
+                cookieMaxAge: 86400,
+                secureCookies: false,
+                forceUri: null,
+                redirect: null,
+                modifiedHeaders: {},
+                uriBypass: {},
+                additionalServerOptions: {},
+              },
             };
           } else {
             const s = this.services.find(x => x.name === name);
             this.currService = JSON.parse(JSON.stringify(s));
           }
           this.originalServiceConfig = JSON.parse(JSON.stringify(this.currService.config));
+          this.serviceRoutingMode = this.currService.config.redirect ? 'redirect' : 'upstream';
           this.syncServiceToForm();
           this.serviceJson = JSON.stringify(this.currService, null, 2);
           this.advancedService = false;
-          this.view = 'service';
+          this.navigate('service');
         },
         syncServiceToForm() {
-          this.hostnames = this.currService.config.proxyHostnames?.join('\n') || '';
-          this.authTypes = Array.isArray(this.currService.config.authType) ? [...this.currService.config.authType] : (this.currService.config.authType ? [this.currService.config.authType] : []);
-          this.modifiedHeaderRows = Object.entries(this.currService.config.modifiedHeaders || {}).map(([name, value]) => ({ name, type: value === null ? 'null' : value === true ? 'true' : 'string', value: value === true || value === null ? '' : String(value) }));
-          this.upstreamOptionRows = Object.entries(this.currService.config.additionalServerOptions || {}).map(([name, value]) => ({ name, ...this.optionValueParts(value) }));
-          this.bypassRows = Object.entries(this.currService.config.uriBypass || {}).map(([path, value]) => ({ path, statusCode: value.statusCode || 200, statusMessage: value.statusMessage || 'OK', headersJson: JSON.stringify(value.headers || {}, null, 2), data: value.data || '' }));
+          this.hostnames = (this.currService.config.proxyHostnames || []).join('\n');
+          this.authTypes = Array.isArray(this.currService.config.authType)
+            ? [...this.currService.config.authType]
+            : (this.currService.config.authType ? [this.currService.config.authType] : []);
+          this.modifiedHeaderRows = Object.entries(this.currService.config.modifiedHeaders || {}).map(([name, value]) => ({
+            name,
+            type: value === null ? 'null' : value === true ? 'true' : 'string',
+            value: value === true || value === null ? '' : String(value),
+          }));
+          this.upstreamOptionRows = Object.entries(this.currService.config.additionalServerOptions || {}).map(([name, value]) => ({
+            name,
+            ...this.optionValueParts(value),
+          }));
+          this.bypassRows = Object.entries(this.currService.config.uriBypass || {}).map(([p, value]) => ({
+            path: p,
+            statusCode: value.statusCode || 200,
+            statusMessage: value.statusMessage || 'OK',
+            headersJson: JSON.stringify(value.headers || {}, null, 2),
+            data: value.data || '',
+          }));
           this.supportedVersionsText = (this.currService.config.supportedVersions || []).join('\n');
+          this.userPasswordRows = (this.currService.config.authPassword && typeof this.currService.config.authPassword === 'object' && !Array.isArray(this.currService.config.authPassword))
+            ? Object.entries(this.currService.config.authPassword).map(([user, pass]) => ({ user, pass: String(pass ?? '') }))
+            : [];
         },
         syncFormToService() {
           try {
-            this.currService.config.supportedVersions = this.supportedVersionsText.trim() ? this.supportedVersionsText.trim().split('\n').map(s => s.trim()).filter(Boolean) : [];
-            if (this.authTypes.length) this.currService.config.authType = this.authTypes.length === 1 ? this.authTypes[0] : [...this.authTypes];
-            else if (!Object.hasOwn(this.originalServiceConfig, 'authType')) delete this.currService.config.authType;
-            else this.currService.config.authType = '';
-            this.currService.config.modifiedHeaders = this.modifiedHeaderRows.filter(row => row.name.trim()).reduce((out, row) => { out[row.name.trim()] = row.type === 'null' ? null : row.type === 'true' ? true : row.value; return out; }, {});
-            this.currService.config.uriBypass = this.bypassRows.filter(row => row.path.trim()).reduce((out, row) => { out[row.path.trim()] = { statusCode: row.statusCode || 200, statusMessage: row.statusMessage || 'OK', headers: JSON.parse(row.headersJson), data: row.data }; return out; }, {});
-            this.currService.config.additionalServerOptions = this.upstreamOptionRows.filter(row => row.name.trim()).reduce((out, row) => { out[row.name.trim()] = this.optionValue(row); return out; }, {});
+            if (this.getPasswordType() === 'multiple_user_pw') {
+              const map = {};
+              for (const row of this.userPasswordRows) {
+                const user = row.user.trim();
+                if (!user) throw new Error('Usernames cannot be empty');
+                if (Object.hasOwn(map, user)) throw new Error(`Duplicate username "${user}"`);
+                Object.defineProperty(map, user, { value: row.pass, configurable: true, enumerable: true, writable: true });
+              }
+              this.currService.config.authPassword = map;
+            }
+            this.currService.config.supportedVersions = this.supportedVersionsText.trim()
+              ? this.supportedVersionsText.trim().split('\n').map(s => s.trim()).filter(Boolean)
+              : [];
+            if (this.authTypes.length) {
+              this.currService.config.authType = this.authTypes.length === 1 ? this.authTypes[0] : [...this.authTypes];
+            } else if (!Object.hasOwn(this.originalServiceConfig, 'authType')) {
+              delete this.currService.config.authType;
+            } else {
+              this.currService.config.authType = '';
+            }
+            this.currService.config.modifiedHeaders = this.modifiedHeaderRows
+              .filter(row => row.name.trim())
+              .reduce((out, row) => {
+                out[row.name.trim()] = row.type === 'null' ? null : row.type === 'true' ? true : row.value;
+                return out;
+              }, {});
+            this.currService.config.uriBypass = this.bypassRows
+              .filter(row => row.path.trim())
+              .reduce((out, row) => {
+                out[row.path.trim()] = {
+                  statusCode: row.statusCode || 200,
+                  statusMessage: row.statusMessage || 'OK',
+                  headers: JSON.parse(row.headersJson || '{}'),
+                  data: row.data,
+                };
+                return out;
+              }, {});
+            this.currService.config.additionalServerOptions = this.upstreamOptionRows
+              .filter(row => row.name.trim())
+              .reduce((out, row) => {
+                out[row.name.trim()] = this.optionValue(row);
+                return out;
+              }, {});
             ['modifiedHeaders', 'uriBypass', 'additionalServerOptions'].forEach(key => {
-              if (Object.keys(this.currService.config[key]).length === 0 && !Object.hasOwn(this.originalServiceConfig, key)) delete this.currService.config[key];
+              if (Object.keys(this.currService.config[key]).length === 0 && !Object.hasOwn(this.originalServiceConfig, key)) {
+                delete this.currService.config[key];
+              }
             });
-            if (!this.currService.config.supportedVersions.length && !Object.hasOwn(this.originalServiceConfig, 'supportedVersions')) delete this.currService.config.supportedVersions;
+            if (!this.currService.config.supportedVersions.length && !Object.hasOwn(this.originalServiceConfig, 'supportedVersions')) {
+              delete this.currService.config.supportedVersions;
+            }
             if (this.currService.name !== '_defaults' && this.originalServiceName !== '_defaults') {
-              this.currService.config.proxyHostnames = this.hostnames.trim() ? this.hostnames.trim().split('\n').map(s => s.trim()).filter(Boolean) : [];
+              this.currService.config.proxyHostnames = this.hostnames.trim()
+                ? this.hostnames.trim().split('\n').map(s => s.trim()).filter(Boolean)
+                : [];
             }
             return true;
-          } catch {
-            this.errorMessage = 'Advanced service settings must contain valid JSON';
+          } catch (err) {
+            this.errorMessage = err?.message && !(err instanceof SyntaxError)
+              ? err.message
+              : 'Advanced service settings must contain valid JSON';
             return false;
+          }
+        },
+        formatServiceJson() {
+          this.errorMessage = '';
+          try {
+            this.serviceJson = JSON.stringify(JSON.parse(this.serviceJson), null, 2);
+          } catch {
+            this.errorMessage = 'Service configuration must be valid JSON';
           }
         },
         async saveService() {
@@ -1138,48 +2708,95 @@
               this.errorMessage = 'Service configuration must be valid JSON';
               return;
             }
-          } else {
-            if (!this.syncFormToService()) return;
+          } else if (!this.syncFormToService()) {
+            return;
           }
+          const trimmedName = typeof this.currService.name === 'string' ? this.currService.name.trim() : '';
+          if (!trimmedName || !/^[a-zA-Z0-9_-]+$/.test(trimmedName)) {
+            this.errorMessage = 'Service name is required and may only contain letters, numbers, dashes, and underscores';
+            return;
+          }
+          this.currService.name = trimmedName;
           const exists = Boolean(this.originalServiceName);
           const url = exists ? `/api/services/${this.originalServiceName}` : '/api/services';
           const method = exists ? 'PUT' : 'POST';
-          const res = await this.apiFetch(url, {
-            method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(this.currService)
-          });
-          if (!res) return;
-          this.originalServiceName = this.currService.name;
-          this.view = 'services';
-          this.loadServices();
+          this.busy = true;
+          try {
+            const res = await this.apiFetch(url, {
+              method,
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.currService),
+            });
+            if (!res) return;
+            const savedName = this.currService.name;
+            this.originalServiceName = savedName;
+            await this.loadServices();
+            this.view = 'services';
+            this.showToast(`Saved "${savedName}"`);
+          } finally {
+            this.busy = false;
+          }
         },
-	        async deleteService() {
-	          //confirmation
-	          const confirmDelete = confirm(`Delete the service "${this.currService.name}"?`);
-	          if (!confirmDelete) return;
-	          if (this.originalServiceName) {
-	            const res = await this.apiFetch(`/api/services/${this.originalServiceName}`, { method: 'DELETE' });
-	            if (!res) return;
-	          }
-	          this.view = 'services';
-	          this.loadServices();
-	        },
+        async deleteService() {
+          const targetName = this.originalServiceName || this.currService.name || 'this service';
+          if (!confirm(`Delete the service "${targetName}"?`)) return;
+          this.busy = true;
+          try {
+            if (this.originalServiceName) {
+              const res = await this.apiFetch(`/api/services/${this.originalServiceName}`, { method: 'DELETE' });
+              if (!res) return;
+            }
+            await this.loadServices();
+            this.view = 'services';
+            this.showToast(`Deleted "${targetName}"`);
+          } finally {
+            this.busy = false;
+          }
+        },
         async duplicateService() {
-	          const copy = JSON.parse(JSON.stringify(this.currService));
-	          copy.name = `_${copy.name}_copy`;
-	          const res = await this.apiFetch('/api/services', {
-	            method: 'POST',
-	            headers: { 'Content-Type': 'application/json' },
-	            body: JSON.stringify(copy)
-          });
-          if (res) this.loadServices();
+          if (this.advancedService) {
+            try {
+              this.currService = JSON.parse(this.serviceJson);
+            } catch {
+              this.errorMessage = 'Service configuration must be valid JSON';
+              return;
+            }
+          } else if (!this.syncFormToService()) {
+            return;
+          }
+          const copy = JSON.parse(JSON.stringify(this.currService));
+          const rawBase = String(copy.name || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_');
+          const base = rawBase.replace(/^_+/, '').replace(/_+$/, '') || 'service';
+          let candidate = `_${base}_copy`;
+          let suffix = 2;
+          while (this.services.some(s => s.name.toLowerCase() === candidate.toLowerCase())) {
+            candidate = `_${base}_copy_${suffix++}`;
+          }
+          copy.name = candidate;
+          copy.config.enabled = false;
+          copy.config.proxyHostnames = [];
+          this.busy = true;
+          try {
+            const res = await this.apiFetch('/api/services', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(copy),
+            });
+            if (res) {
+              await this.loadServices();
+              this.editService(copy.name);
+              this.showToast(`Created draft "${copy.name}"`);
+            }
+          } finally {
+            this.busy = false;
+          }
         },
         toggleAdvancedService() {
           this.errorMessage = '';
           if (this.advancedService) {
             try {
               this.currService = JSON.parse(this.serviceJson);
+              this.serviceRoutingMode = this.currService.config.redirect ? 'redirect' : 'upstream';
               this.syncServiceToForm();
               this.advancedService = false;
             } catch {
@@ -1191,24 +2808,30 @@
           this.serviceJson = JSON.stringify(this.currService, null, 2);
           this.advancedService = true;
         },
-		applyAuthTypes() {
-			this.currService.config.authType = this.authTypes.length === 1 ? this.authTypes[0] : [...this.authTypes];
-		},
-		optionValueParts(value) {
-			if (value === null) return { type: 'null', value: '' };
-			if (typeof value === 'boolean') return { type: 'boolean', value };
-			if (typeof value === 'number') return { type: 'number', value: String(value) };
-			if (typeof value === 'object') return { type: 'json', value: JSON.stringify(value) };
-			return { type: 'string', value: String(value) };
-		},
-		optionValue(option) {
-			if (option.type === 'null') return null;
-			if (option.type === 'boolean') return Boolean(option.value);
-			if (option.type === 'number') return Number(option.value);
-			if (option.type === 'json') return JSON.parse(option.value);
-			return option.value;
-		},
-
+        applyAuthTypes() {
+          this.currService.config.authType = this.authTypes.length === 1 ? this.authTypes[0] : [...this.authTypes];
+        },
+        optionValueParts(value) {
+          if (value === null) return { type: 'null', value: '' };
+          if (typeof value === 'boolean') return { type: 'boolean', value };
+          if (typeof value === 'number') return { type: 'number', value: String(value) };
+          if (typeof value === 'object') return { type: 'json', value: JSON.stringify(value) };
+          return { type: 'string', value: String(value) };
+        },
+        optionValue(option) {
+          if (option.type === 'null') return null;
+          if (option.type === 'boolean') return Boolean(option.value);
+          if (option.type === 'number') {
+            const raw = String(option.value ?? '').trim();
+            const num = Number(raw);
+            if (!raw || !Number.isFinite(num)) {
+              throw new Error(`Invalid number for upstream option "${option.name}"`);
+            }
+            return num;
+          }
+          if (option.type === 'json') return JSON.parse(option.value);
+          return option.value;
+        },
         getHostname(service) {
           const hostnames = service.config.proxyHostnames;
           if (!hostnames || hostnames.length === 0) return '--';
@@ -1216,32 +2839,29 @@
         },
         getPasswordType() {
           if (typeof this.currService.config.authPassword === 'string') return 'single_pw';
-          else if (Array.isArray(this.currService.config.authPassword)) return 'multiple_pw';
-          else if (typeof this.currService.config.authPassword === 'object') return 'multiple_user_pw';
-          return 'INVALID';
+          if (Array.isArray(this.currService.config.authPassword)) return 'multiple_pw';
+          if (typeof this.currService.config.authPassword === 'object' && this.currService.config.authPassword !== null) return 'multiple_user_pw';
+          return 'single_pw';
         },
         setPasswordType(type) {
-          if (type === 'single_pw') this.currService.config.authPassword = '';
-          else if (type === 'multiple_pw') this.currService.config.authPassword = [''];
-          else if (type === 'multiple_user_pw') this.currService.config.authPassword = { user: '' };
+          if (type === 'single_pw') {
+            this.currService.config.authPassword = '';
+            this.userPasswordRows = [];
+          } else if (type === 'multiple_pw') {
+            this.currService.config.authPassword = [''];
+            this.userPasswordRows = [];
+          } else if (type === 'multiple_user_pw') {
+            this.currService.config.authPassword = { user: '' };
+            this.userPasswordRows = [{ user: 'user', pass: '' }];
+          }
         },
-
         addUser() {
-          this.currService.config.authPassword[""] = "";
+          this.userPasswordRows.push({ user: '', pass: '' });
         },
-        removeUser(user) {
-          delete this.currService.config.authPassword[user];
+        removeUser(index) {
+          this.userPasswordRows.splice(index, 1);
         },
-        renameUser(newUser, oldUser) {
-          if (!newUser || newUser === oldUser) return;
-          if (oldUser === newUser || Object.hasOwn(this.currService.config.authPassword, newUser)) return;
-          const pass = this.currService.config.authPassword[oldUser];
-          Object.defineProperty(this.currService.config.authPassword, newUser, {
-            value: pass, configurable: true, enumerable: true, writable: true
-          });
-          delete this.currService.config.authPassword[oldUser];
-        },
-      }
+      },
     }).mount('#app');
   </script>
 </body>

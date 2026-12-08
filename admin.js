@@ -332,6 +332,30 @@ on('GET', '/api/services', async (req, res) => {
   }
 });
 
+const DISALLOWED_SERVER_OPTIONS = new Set(['host', 'port', 'rejectUnauthorized', 'servername']);
+const DISALLOWED_PROXY_SERVER_OPTIONS = new Set(['key', 'cert', 'handshakeTimeout']);
+
+function validateAdditionalOptions(options, disallowed, label) {
+  if (options === undefined || options === null) return;
+  if (typeof options !== 'object' || Array.isArray(options)) {
+    throw Object.assign(new Error(`${label} must be an object`), { statusCode: 400 });
+  }
+  for (const key of Object.keys(options)) {
+    if (disallowed.has(key)) {
+      throw Object.assign(new Error(`${label} cannot override "${key}"`), { statusCode: 400 });
+    }
+  }
+}
+
+function validateServiceConfig(config) {
+  for (const list of ['whitelist', 'blacklist']) {
+    const value = config[list];
+    if (value === undefined || value === null || value === '') continue;
+    resolveManagedPath(value, list);
+  }
+  validateAdditionalOptions(config.additionalServerOptions, DISALLOWED_SERVER_OPTIONS, 'additionalServerOptions');
+}
+
 on('POST', '/api/services', async (req, res) => {
   const { name, config } = req.body ?? {};
   if (!name || typeof config !== 'object' || config === null || Array.isArray(config)) {
@@ -339,6 +363,7 @@ on('POST', '/api/services', async (req, res) => {
   }
   let file;
   try {
+    validateServiceConfig(config);
     file = getServiceFile(name);
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
@@ -389,6 +414,7 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
   }
   let destination;
   try {
+    validateServiceConfig(cfg);
     destination = getServiceFile(name);
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message });
@@ -397,6 +423,21 @@ on('PUT', '/api/services/:name', async (req, res, p) => {
     const content = JSON.stringify(cfg, null, 2);
     if (destination === file) {
       await writeManagedFile(file, content);
+    } else if (destination.toLowerCase() === file.toLowerCase()) {
+      const fileStat = await fs.lstat(file);
+      let destStat = null;
+      try {
+        destStat = await fs.lstat(destination);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+      if (destStat && (destStat.dev !== fileStat.dev || destStat.ino !== fileStat.ino)) {
+        const conflict = new Error('A service with that name already exists');
+        conflict.code = 'EEXIST';
+        throw conflict;
+      }
+      await writeManagedFile(file, content);
+      await fs.rename(file, destination);
     } else {
       await checkManagedFile(file);
       await writeManagedFile(destination, content, { create: true });
@@ -450,7 +491,30 @@ on('PUT', '/api/config', async (req, res) => {
     if (typeof cfg !== 'object' || cfg === null || Array.isArray(cfg)) {
       throw Object.assign(new Error('Config must be a JSON object'), { statusCode: 400 });
     }
+    if (cfg.port !== undefined && cfg.port !== null && cfg.port !== '') {
+      const port = typeof cfg.port === 'string' && /^\d+$/.test(cfg.port.trim()) ? Number(cfg.port.trim()) : cfg.port;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw Object.assign(new Error('Proxy port must be an integer between 1 and 65535'), { statusCode: 400 });
+      }
+    }
+    if (cfg.tls) {
+      for (const field of ['key', 'cert']) {
+        const value = cfg[field];
+        if (typeof value !== 'string' || !value.trim()) {
+          throw Object.assign(new Error(`TLS ${field} path is required when TLS is enabled`), { statusCode: 400 });
+        }
+        try {
+          const resolved = path.resolve(getCurrentDir(), value);
+          const stat = await fs.stat(resolved);
+          if (!stat.isFile()) throw new Error('Not a file');
+          await fs.access(resolved, constants.R_OK);
+        } catch {
+          throw Object.assign(new Error(`TLS ${field} file is missing or unreadable`), { statusCode: 400 });
+        }
+      }
+    }
     validateIpList(cfg.trustedProxyIps ?? []);
+    validateAdditionalOptions(cfg.additionalProxyServerOptions, DISALLOWED_PROXY_SERVER_OPTIONS, 'additionalProxyServerOptions');
     if (cfg.adminPort) normalizeStartOptions({
       port: cfg.adminPort,
       hostname: cfg.adminHostname,
@@ -458,12 +522,18 @@ on('PUT', '/api/config', async (req, res) => {
       token: cfg.adminToken,
       origin: cfg.adminOrigin,
     });
-    // Validate managed access list paths before publishing configuration.
-    if (cfg.whitelist) {
-      resolveManagedPath(cfg.whitelist, 'whitelist');
-    }
-    if (cfg.blacklist) {
-      resolveManagedPath(cfg.blacklist, 'blacklist');
+    // Validate managed access list paths and contents before publishing configuration.
+    for (const list of ['whitelist', 'blacklist']) {
+      if (cfg[list]) {
+        const listFile = resolveManagedPath(cfg[list], list);
+        let content;
+        try {
+          content = await readManagedFile(listFile);
+        } catch (err) {
+          throw Object.assign(new Error(`Could not read ${list} file: ${err.message}`), { statusCode: err.statusCode || 400 });
+        }
+        validateIpList(listFile.toLowerCase().endsWith('.json') ? JSON.parse(content) : parseTxtFile(content));
+      }
     }
   } catch (error) {
     return jsonResponse(res, error.statusCode || 400, { error: error.message || 'Invalid JSON' });
@@ -573,6 +643,11 @@ async function startServer(portOrOptions = 3001, maybeOptions) {
         return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
       }
       parseBody(req, 4096).then(body => {
+        const postBodyLockoutMs = getAdminLockoutMs(clientIp);
+        if (postBodyLockoutMs > 0) {
+          res.setHeader('Retry-After', String(Math.max(1, Math.ceil(postBodyLockoutMs / 1000))));
+          return jsonResponse(res, 429, { error: 'Too many failed authentication attempts' });
+        }
         const provided = body?.password ?? body?.token ?? '';
         if (typeof provided !== 'string' || !provided || !timingSafeMatch(provided, options.token)) {
           const remaining = recordAdminAuthFailure(clientIp);
