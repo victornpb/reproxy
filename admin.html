@@ -479,120 +479,214 @@
       gap: 14px;
     }
 
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 20px;
-    }
-
-    .stat-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      padding: 14px 16px;
-    }
-
-    .stat-value {
-      font-size: 22px;
-      font-weight: 600;
-      letter-spacing: -0.02em;
+    .filter-tab-count {
+      display: inline-block;
+      margin-left: 5px;
+      font-size: 11px;
       font-variant-numeric: tabular-nums;
-      line-height: 1.2;
-    }
-
-    .stat-label {
-      font-size: 12px;
       color: var(--text-muted);
-      margin-top: 4px;
     }
 
-    .service-cards-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(275px, 1fr));
-      gap: 10px;
+    .filter-tab.active .filter-tab-count {
+      color: var(--text-secondary);
     }
 
-    .service-card {
+    .route-table {
       background: var(--bg-surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
-      padding: 16px;
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      transition: border-color 0.15s, background 0.15s;
+      overflow: hidden;
     }
 
-    .service-card:hover {
-      border-color: var(--border-strong);
+    .route-table-head {
+      display: grid;
+      grid-template-columns: minmax(125px, 0.95fr) minmax(155px, 1.35fr) minmax(145px, 1.15fr) minmax(88px, 0.7fr) 72px;
+      gap: 14px;
+      padding: 9px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .route-table-head-right {
+      text-align: right;
+    }
+
+    .route-row {
+      display: grid;
+      grid-template-columns: minmax(125px, 0.95fr) minmax(155px, 1.35fr) minmax(145px, 1.15fr) minmax(88px, 0.7fr) 72px;
+      gap: 14px;
+      align-items: center;
+      padding: 12px 16px;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+
+    .route-row + .route-row {
+      border-top: 1px solid var(--border);
+    }
+
+    .route-row:hover {
       background: var(--bg-surface-2);
     }
 
-    .service-card-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+    .route-row.is-defaults {
+      background: rgba(255, 255, 255, 0.018);
     }
 
-    .service-card-name {
-      font-weight: 600;
-      font-size: 14.5px;
-      letter-spacing: -0.01em;
+    .route-row.is-disabled .route-col-name,
+    .route-row.is-disabled .route-col-hosts,
+    .route-row.is-disabled .route-col-target,
+    .route-row.is-disabled .route-col-auth {
+      opacity: 0.52;
+    }
+
+    .route-col-auth {
       display: flex;
       align-items: center;
-      gap: 8px;
       min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .service-card-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-
-    .service-card-hosts {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      min-height: 24px;
-      align-items: center;
-    }
-
-    .host-chip {
       font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .auth-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
       border-radius: 3px;
-      padding: 2px 7px;
-      max-width: 100%;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      color: var(--warning);
+      background: var(--warning-bg);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+      flex-shrink: 0;
+      line-height: 1.45;
+    }
+
+    .route-col-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      font-weight: 600;
+      font-size: 13.5px;
+      letter-spacing: -0.01em;
+    }
+
+    .route-name-text {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    .service-card-badges {
+    .route-col-hosts {
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
-      margin-top: auto;
-      font-family: var(--font-mono);
       min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-secondary);
     }
 
-    .service-card-badges .badge {
-      display: block;
-      max-width: 100%;
+    .route-host-primary {
       overflow: hidden;
       text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .route-host-more {
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 0 5px;
+      line-height: 1.5;
+    }
+
+    .route-col-target {
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .route-target-tls {
+      color: var(--success);
+    }
+
+    .route-target-redirect {
+      color: var(--warning);
+    }
+
+    .route-col-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    .route-chevron {
+      color: var(--text-muted);
+      font-size: 15px;
+      line-height: 1;
+    }
+
+    @media (max-width: 767px) {
+      .route-table-head {
+        display: none;
+      }
+
+      .route-row {
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+          "name actions"
+          "hosts hosts"
+          "target target"
+          "auth auth";
+        gap: 3px 12px;
+        padding: 12px 14px;
+      }
+
+      .route-col-name { grid-area: name; }
+      .route-col-actions { grid-area: actions; }
+      .route-col-hosts {
+        grid-area: hosts;
+        padding-left: 15px;
+        font-size: 12px;
+      }
+      .route-col-target {
+        grid-area: target;
+        padding-left: 15px;
+        font-size: 11.5px;
+      }
+
+      .route-col-target::before {
+        content: "→ ";
+        color: var(--text-muted);
+      }
+
+      .route-col-auth {
+        grid-area: auth;
+        padding-left: 15px;
+        margin-top: 2px;
+      }
+
+      .route-col-auth:not(.has-auth) {
+        display: none;
+      }
     }
 
     /* Badges & Pills */
@@ -1067,6 +1161,10 @@
     }
 
     .filter-tab {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
       padding: 5px 11px;
       border-radius: 3px;
       border: none;
@@ -1146,10 +1244,6 @@
         backdrop-filter: blur(2px);
         z-index: 35;
       }
-
-      .stats-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
     }
 
     @media (max-width: 639px) {
@@ -1168,19 +1262,6 @@
 
       .page-title {
         font-size: 20px;
-      }
-
-      .stats-grid {
-        gap: 8px;
-        margin-bottom: 14px;
-      }
-
-      .stat-card {
-        padding: 10px 12px;
-      }
-
-      .stat-value {
-        font-size: 19px;
       }
 
       .toolbar-row {
@@ -1416,15 +1497,12 @@
         </nav>
 
         <div class="sidebar-services-header">
-          <span class="sidebar-section-label">Configured Services</span>
-        </div>
-        <div class="sidebar-search">
-          <input type="search" v-model="serviceSearch" placeholder="Filter services...">
+          <span class="sidebar-section-label">Services</span>
         </div>
 
         <div class="sidebar-services-list">
           <button
-            v-for="s in filteredSidebarServices"
+            v-for="s in sortedServices"
             :key="s.name"
             type="button"
             class="service-nav-item"
@@ -1438,7 +1516,7 @@
             <div class="service-nav-meta">
               <div class="service-nav-name">
                 <span>{{ s.name === '_defaults' ? 'Service Defaults' : s.name }}</span>
-                <svg v-if="s.config.auth" class="icon-svg" style="width:12px;height:12px;color:var(--primary);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <svg v-if="s.config.auth" class="icon-svg" style="width:12px;height:12px;color:var(--warning);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                   <rect x="3" y="11" width="18" height="11" rx="2" />
                   <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                 </svg>
@@ -1472,34 +1550,43 @@
               <p class="page-subtitle">Manage virtual hosts, upstream targets, redirects, and authentication rules.</p>
             </div>
 
-            <div class="stats-grid">
-              <div class="stat-card">
-                <div class="stat-value">{{ serviceStats.total }}</div>
-                <div class="stat-label">Total Files</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-value" style="color: var(--success);">{{ serviceStats.enabled }}</div>
-                <div class="stat-label">Active Routes</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-value" style="color: var(--text-secondary);">{{ serviceStats.drafts }}</div>
-                <div class="stat-label">Drafts / Defaults</div>
-              </div>
-              <div class="stat-card">
-                <div class="stat-value" style="color: var(--primary);">{{ serviceStats.protectedCount }}</div>
-                <div class="stat-label">Auth Protected</div>
-              </div>
-            </div>
-
             <div class="toolbar-row">
               <div class="toolbar-search">
-                <input type="search" v-model="serviceSearch" placeholder="Search by name or hostname...">
+                <input type="search" v-model="serviceSearch" placeholder="Search services or hostnames...">
               </div>
-              <div class="filter-tabs">
-                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'all' }" @click="serviceFilter = 'all'">All</button>
-                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'enabled' }" @click="serviceFilter = 'enabled'">Active</button>
-                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'disabled' }" @click="serviceFilter = 'disabled'">Disabled</button>
-                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'draft' }" @click="serviceFilter = 'draft'">Drafts</button>
+              <div class="filter-tabs" aria-label="Filter by status">
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'all' }" @click="serviceFilter = 'all'">
+                  All<span class="filter-tab-count">{{ serviceStats.total }}</span>
+                </button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'enabled' }" @click="serviceFilter = 'enabled'">
+                  Active<span class="filter-tab-count">{{ serviceStats.enabled }}</span>
+                </button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'disabled' }" @click="serviceFilter = 'disabled'">
+                  Disabled<span class="filter-tab-count">{{ serviceStats.disabled }}</span>
+                </button>
+                <button type="button" class="filter-tab" :class="{ active: serviceFilter === 'draft' }" @click="serviceFilter = 'draft'">
+                  Drafts<span class="filter-tab-count">{{ serviceStats.drafts }}</span>
+                </button>
+              </div>
+              <div class="filter-tabs" aria-label="Filter by authentication">
+                <button type="button" class="filter-tab" :class="{ active: authFilter === 'all' }" @click="authFilter = 'all'" title="All (Auth &amp; Public)" aria-label="All authentication modes">
+                  All
+                </button>
+                <button type="button" class="filter-tab" :class="{ active: authFilter === 'auth' }" @click="authFilter = 'auth'" title="Auth protected" aria-label="Auth protected">
+                  <svg class="icon-svg" style="width:13px;height:13px;color:var(--warning);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <rect x="3" y="11" width="18" height="11" rx="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                  <span class="filter-tab-count" style="margin-left:0;">{{ serviceStats.protectedCount }}</span>
+                </button>
+                <button type="button" class="filter-tab" :class="{ active: authFilter === 'public' }" @click="authFilter = 'public'" title="Public (no auth)" aria-label="Public services">
+                  <svg class="icon-svg" style="width:13px;height:13px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                  </svg>
+                  <span class="filter-tab-count" style="margin-left:0;">{{ serviceStats.publicCount }}</span>
+                </button>
               </div>
             </div>
 
@@ -1508,51 +1595,76 @@
               <button type="button" class="btn btn-primary" @click="editService(null)">Create a Service</button>
             </div>
 
-            <div v-else class="service-cards-grid">
+            <div v-else class="route-table">
+              <div class="route-table-head">
+                <div>Service</div>
+                <div>Hostnames</div>
+                <div>Destination</div>
+                <div>Auth</div>
+                <div class="route-table-head-right">Active</div>
+              </div>
               <div
                 v-for="s in filteredDashboardServices"
                 :key="s.name"
-                class="service-card"
+                class="route-row"
+                :class="{
+                  'is-disabled': !s.name.startsWith('_') && s.config.enabled === false,
+                  'is-defaults': s.name === '_defaults'
+                }"
                 @click="editService(s.name)"
               >
-                <div class="service-card-top">
-                  <div class="service-card-name">
-                    <span
-                      class="status-dot"
-                      :class="s.name.startsWith('_') ? 'draft' : (s.config.enabled !== false ? 'enabled' : 'disabled')"
-                    ></span>
-                    <span>{{ s.name === '_defaults' ? 'Service Defaults' : s.name }}</span>
-                  </div>
-                  <div class="service-card-actions" @click.stop>
-                    <span v-if="s.name === '_defaults'" class="badge">Defaults</span>
-                    <span v-else-if="s.name.startsWith('_')" class="badge badge-warning">Draft</span>
-                    <input
-                      v-else
-                      type="checkbox"
-                      class="switch switch-sm"
-                      :checked="s.config.enabled !== false"
-                      :disabled="busy"
-                      :aria-label="'Toggle ' + s.name"
-                      @change="quickToggleService(s, $event.target.checked)"
-                    >
-                  </div>
+                <div class="route-col-name">
+                  <span
+                    class="status-dot"
+                    :class="s.name.startsWith('_') ? 'draft' : (s.config.enabled !== false ? 'enabled' : 'disabled')"
+                  ></span>
+                  <span class="route-name-text">{{ s.name === '_defaults' ? 'Service Defaults' : s.name }}</span>
+                  <span v-if="s.name === '_defaults'" class="badge">Defaults</span>
+                  <span v-else-if="s.name.startsWith('_')" class="badge badge-warning">Draft</span>
                 </div>
 
-                <div class="service-card-hosts">
-                  <span v-if="s.name === '_defaults'" class="host-chip">Inherited by all services</span>
+                <div class="route-col-hosts" :title="(s.config.proxyHostnames || []).join(', ')">
+                  <span v-if="s.name === '_defaults'" class="route-host-primary" style="color:var(--text-muted);">Inherited by all services</span>
                   <template v-else-if="s.config.proxyHostnames && s.config.proxyHostnames.length">
-                    <span v-for="h in s.config.proxyHostnames.slice(0, 2)" :key="h" class="host-chip">{{ h }}</span>
-                    <span v-if="s.config.proxyHostnames.length > 2" class="badge">+{{ s.config.proxyHostnames.length - 2 }}</span>
+                    <span class="route-host-primary">{{ s.config.proxyHostnames[0] }}</span>
+                    <span v-if="s.config.proxyHostnames.length > 1" class="route-host-more">+{{ s.config.proxyHostnames.length - 1 }}</span>
                   </template>
-                  <span v-else class="host-chip">No hostnames</span>
+                  <span v-else class="route-host-primary" style="color:var(--text-muted);">—</span>
                 </div>
 
-                <div class="service-card-badges">
-                  <span v-if="s.config.redirect" class="badge">Redirect → {{ s.config.redirect }}</span>
-                  <span v-else-if="s.config.serverHostname || s.config.serverPort" class="badge">
-                    {{ s.config.useTls ? 'https://' : 'http://' }}{{ s.config.serverHostname || '127.0.0.1' }}:{{ s.config.serverPort || (s.config.useTls ? 443 : 80) }}
+                <div class="route-col-target">
+                  <template v-if="s.config.redirect">
+                    <span class="route-target-redirect">302</span> → {{ s.config.redirect }}
+                  </template>
+                  <template v-else-if="s.config.serverHostname || s.config.serverPort">
+                    <span :class="{ 'route-target-tls': s.config.useTls }">{{ s.config.useTls ? 'https' : 'http' }}</span>://{{ s.config.serverHostname || '127.0.0.1' }}:{{ s.config.serverPort || (s.config.useTls ? 443 : 80) }}
+                  </template>
+                  <template v-else>—</template>
+                </div>
+
+                <div class="route-col-auth" :class="{ 'has-auth': Boolean(s.config.auth) }">
+                  <span v-if="s.config.auth" class="auth-tag" :title="'Auth: ' + formatAuthSummary(s.config.authType)">
+                    <svg class="icon-svg" style="width:10px;height:10px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                      <rect x="3" y="11" width="18" height="11" rx="2" />
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <span>{{ formatAuthSummary(s.config.authType) }}</span>
                   </span>
-                  <span v-if="s.config.auth" class="badge">Auth: {{ formatAuthSummary(s.config.authType) }}</span>
+                  <span v-else-if="s.name === '_defaults'">—</span>
+                  <span v-else>Public</span>
+                </div>
+
+                <div class="route-col-actions" @click.stop>
+                  <input
+                    v-if="!s.name.startsWith('_')"
+                    type="checkbox"
+                    class="switch switch-sm"
+                    :checked="s.config.enabled !== false"
+                    :disabled="busy"
+                    :aria-label="'Toggle ' + s.name"
+                    @change="quickToggleService(s, $event.target.checked)"
+                  >
+                  <span class="route-chevron" @click="editService(s.name)">›</span>
                 </div>
               </div>
             </div>
@@ -2203,6 +2315,7 @@
           view: 'services',
           serviceSearch: '',
           serviceFilter: 'all',
+          authFilter: 'all',
 
           authChecked: false,
           connected: false,
@@ -2261,22 +2374,28 @@
         },
         filteredDashboardServices() {
           return this.filteredSidebarServices.filter(s => {
-            if (this.serviceFilter === 'enabled') return !s.name.startsWith('_') && s.config.enabled !== false;
-            if (this.serviceFilter === 'disabled') return !s.name.startsWith('_') && s.config.enabled === false;
-            if (this.serviceFilter === 'draft') return s.name.startsWith('_');
+            if (this.serviceFilter === 'enabled' && (s.name.startsWith('_') || s.config.enabled === false)) return false;
+            if (this.serviceFilter === 'disabled' && (s.name.startsWith('_') || s.config.enabled !== false)) return false;
+            if (this.serviceFilter === 'draft' && !s.name.startsWith('_')) return false;
+            if (this.authFilter === 'auth' && !s.config.auth) return false;
+            if (this.authFilter === 'public' && (s.config.auth || s.name === '_defaults')) return false;
             return true;
           });
         },
         serviceStats() {
           let enabled = 0;
+          let disabled = 0;
           let drafts = 0;
           let protectedCount = 0;
+          let publicCount = 0;
           for (const s of this.services) {
             if (s.name.startsWith('_')) drafts += 1;
             else if (s.config.enabled !== false) enabled += 1;
+            else disabled += 1;
             if (s.config.auth) protectedCount += 1;
+            else if (s.name !== '_defaults') publicCount += 1;
           }
-          return { total: this.services.length, enabled, drafts, protectedCount };
+          return { total: this.services.length, enabled, disabled, drafts, protectedCount, publicCount };
         },
         activeListRuleCount() {
           const text = this.view === 'whitelist' ? this.whitelist : this.blacklist;
