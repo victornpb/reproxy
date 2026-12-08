@@ -83,3 +83,5 @@ Service IP lists accept IPv4 and IPv6 addresses and CIDRs. Empty list paths inhe
 Client-supplied forwarding headers are stripped. The proxy sets `X-Forwarded-For` to the connected peer or to the validated address from `realIpHeader` when the peer matches `trustedProxyIps`. Trusted ingress must overwrite that header. An ingress request without a valid client address has no generated `X-Forwarded-For`. Ordinary `Origin` headers are preserved by the scaffold. Remove any legacy inherited `"Origin": null` rule when the upstream uses origin validation.
 
 The proxy manages HTTP framing headers and ignores configured overrides for `Content-Length` and hop-by-hop headers. A custom `Host` rewrite must produce a valid authority.
+
+HTTP/1.1 WebSocket requests use the same routing, IP checks, and authentication as other requests. The proxy relays WebSocket frames once the upstream accepts the handshake. Upgraded sockets use the configured `socketIdleTimeoutMs` (60 seconds by default).

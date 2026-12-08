@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -71,6 +72,41 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
     res.end(body);
   });
+  const upgrades = [];
+  const upgradedSockets = new Set();
+  upstream.on('upgrade', (req, socket) => {
+    upgrades.push(req);
+    upgradedSockets.add(socket);
+    socket.on('close', () => upgradedSockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+    if (req.url === '/denied-upgrade') {
+      return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    }
+    const key = req.headers['sec-websocket-key'];
+    const accept = req.url === '/invalid-handshake' ? 'incorrect' : crypto.createHash('sha1')
+      .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    if (req.url === '/invalid-handshake') {
+      return socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    }
+    let frames = Buffer.alloc(0);
+    socket.on('data', data => {
+      frames = Buffer.concat([frames, data]);
+      while (frames.length >= 6) {
+        const length = frames[1] & 0x7f;
+        if (frames.length < 6 + length) return;
+        if ((frames[0] & 0x0f) === 8) return socket.end(Buffer.from([0x88, 0]));
+        const payload = Buffer.from(frames.subarray(6, 6 + length));
+        for (let i = 0; i < payload.length; i++) payload[i] ^= frames[2 + (i % 4)];
+        socket.write(Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+        frames = frames.subarray(6 + length);
+      }
+    });
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: upgrade\r\nUpgrade: websocket\r\n');
+    setTimeout(() => socket.write(Buffer.concat([
+      Buffer.from(`Sec-WebSocket-Accept: ${accept}\r\n\r\n`), Buffer.from([0x81, 5]), Buffer.from('ready'),
+    ])), 20);
+  });
   await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
   const upstreamPort = upstream.address().port;
   const proxyPort = await getFreePort();
@@ -110,7 +146,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   fs.writeFileSync(path.join(tmpDir, 'malformed.json'), '[null]');
 
   fs.writeFileSync(path.join(servicesDir, 'public.json'), JSON.stringify({
-    proxyHostnames: ['public.local', '**.wild.local'],
+    proxyHostnames: ['public.local', '127.0.0.1', '**.wild.local'],
     serverHostname: '127.0.0.1',
     serverPort: upstreamPort,
     whitelist: 'default-allow.conf',
@@ -201,6 +237,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   t.after(async () => {
     child.kill('SIGTERM');
     await childClosed;
+    for (const socket of upgradedSockets) socket.destroy();
     await new Promise(resolve => upstream.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -252,6 +289,40 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   payload = JSON.parse(resp.split('\r\n\r\n')[1]);
   assert.equal(payload.headers.upgrade, undefined);
   assert.equal(payload.headers['x-hop-secret'], undefined);
+
+  // A valid WebSocket upgrade remains on the selected upstream and relays frames both ways.
+  const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/api/control`);
+  try {
+    const messages = [];
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('WebSocket round trip timed out')), 2000);
+      ws.addEventListener('error', () => {
+        clearTimeout(timeout);
+        reject(new Error('WebSocket handshake failed'));
+      }, { once: true });
+      ws.addEventListener('message', event => {
+        messages.push(event.data);
+        if (messages.length === 1) ws.send('control');
+        else {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+    });
+    assert.deepEqual(messages, ['ready', 'control']);
+    assert.equal(upgrades[0].url, '/api/control');
+    assert.equal(upgrades[0].headers.connection.toLowerCase(), 'upgrade');
+  } finally {
+    ws.close();
+  }
+
+  const upgradeRequest = (host, uri) => `GET ${uri} HTTP/1.1\r\nHost: ${host}\r\n` +
+    'Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
+    `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\n\r\n`;
+  assert.match(await rawRequest(proxyPort, upgradeRequest('basic.local', '/api/control')), /^HTTP\/1\.1 401/);
+  assert.equal(upgrades.length, 1);
+  assert.match(await rawRequest(proxyPort, upgradeRequest('public.local', '/denied-upgrade')), /^HTTP\/1\.1 403/);
+  assert.equal(await rawRequest(proxyPort, upgradeRequest('public.local', '/invalid-handshake')), '');
 
   // Framing and origin metadata survive configurable forwarding and filtering.
   resp = await rawRequest(proxyPort, [

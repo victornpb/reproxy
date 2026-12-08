@@ -33,6 +33,9 @@ const CLINAME = 'proxy-cli';
 const EXAMPLE_DIR = path.join(__dirname, "example");
 const HEADER_SEPARATOR = Buffer.from('\r\n\r\n');
 const MAX_REQUEST_HEADER_BYTES = 64 * 1024;
+const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const WEBSOCKET_REQUEST_HEADERS = new Set(["sec-websocket-key", "sec-websocket-version"]);
+const WEBSOCKET_RESPONSE_HEADERS = new Set(["connection", "upgrade", "sec-websocket-accept", "content-length", "transfer-encoding"]);
 const MAX_AUTH_BODY_BYTES = 8 * 1024;
 const MAX_AUTH_SESSIONS = 10_000;
 const MAX_RATE_LIMIT_ENTRIES = 10_000;
@@ -297,15 +300,28 @@ function clearAuthFailures(clientKey) {
   authRateLimits.delete(clientKey);
 }
 
-function stripHopByHopHeaders(headers) {
-  const connectionHeader = getHeader(headers, "Connection");
-  if (connectionHeader) {
-    connectionHeader.split(",").map(s => s.trim()).filter(Boolean).forEach(name => {
-      const lowerName = name.toLowerCase();
-      if (!FRAMING_HEADERS.has(lowerName) && lowerName !== "origin") setHeader(headers, name);
-    });
+function getConnectionTokens(headers) {
+  return (getHeader(headers, "Connection") || "").toLowerCase().split(",").map(token => token.trim()).filter(Boolean);
+}
+
+function stripHopByHopHeaders(headers, connectionTokens) {
+  for (const name of connectionTokens) {
+    if (!FRAMING_HEADERS.has(name) && name !== "origin") setHeader(headers, name);
   }
   HOP_BY_HOP_HEADERS.forEach(name => setHeader(headers, name));
+}
+
+function isWebSocketResponse(lines, expectedAccept) {
+  const handshakeLines = [];
+  for (const line of lines) {
+    if (!getHeaders([line])) return false;
+    if (WEBSOCKET_RESPONSE_HEADERS.has(line.slice(0, line.indexOf(":")).toLowerCase())) handshakeLines.push(line);
+  }
+  const headers = getHeaders(handshakeLines);
+  return headers && getConnectionTokens(headers).includes("upgrade") &&
+    getHeader(headers, "Upgrade")?.toLowerCase() === "websocket" &&
+    getHeader(headers, "Sec-WebSocket-Accept") === expectedAccept &&
+    getHeader(headers, "Content-Length") === undefined && getHeader(headers, "Transfer-Encoding") === undefined;
 }
 
 function main() {
@@ -615,6 +631,8 @@ function connectionHandler(proxyConnection) {
   let headerParsed = false;
   let remainingBodyBytes = 0;
   let pendingAuthPost = null;
+  let webSocketEstablished = false;
+  let upgradeDeadline;
 
   let bodyDeadline;
   const headerTimeoutMs = socketTimeout(proxyConfig.headerTimeoutMs, DEFAULT_HEADER_TIMEOUT_MS);
@@ -626,6 +644,7 @@ function connectionHandler(proxyConnection) {
   proxyConnection.setTimeout(idleTimeoutMs, destroyBothConnections);
 
   proxyConnection.on("data", data => {
+    if (webSocketEstablished) return writeServerConnection(data);
     if (headerParsed) {
       if (remainingBodyBytes <= 0) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_EXTRA_REQUEST_DATA] Multiple requests per connection are not allowed.`);
@@ -701,6 +720,15 @@ function connectionHandler(proxyConnection) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_INVALID_CONTENT_LENGTH] Invalid Content-Length "${contentLengthHeader}".`);
         return destroyBothConnections();
       }
+      const connectionTokens = getConnectionTokens(headers);
+      const webSocketRequested = getHeader(headers, "Upgrade")?.toLowerCase() === "websocket";
+      const webSocketKey = getHeader(headers, "Sec-WebSocket-Key") || "";
+      if (webSocketRequested && (method !== "GET" || httpVer !== "HTTP/1.1" || contentLength !== 0 ||
+          !connectionTokens.includes("upgrade") || connectionTokens.some(name => WEBSOCKET_REQUEST_HEADERS.has(name)) ||
+          getHeader(headers, "Sec-WebSocket-Version") !== "13" ||
+          !/^[A-Za-z0-9+/]{22}==$/.test(webSocketKey) || Buffer.from(webSocketKey, "base64").toString("base64") !== webSocketKey)) {
+        return proxyConnection.end(`${httpVer} 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      }
       if (rawDataBuffer.length > contentLength) {
         LOG.CONNECTION_REFUSED && console.log(timestamp(), `🖥 ${ip}`, `[CONNECTION_REFUSED_PIPELINED_REQUEST] Multiple requests in a single client packet are not allowed.`);
         return destroyBothConnections();
@@ -741,7 +769,6 @@ function connectionHandler(proxyConnection) {
       // Get real IP (if using some sort of proxy like Cloudflare)
       const ipHeader = typeof serviceOptions.realIpHeader === "string" ? serviceOptions.realIpHeader : "";
       const trustedPeer = isTrustedProxy(ip);
-      const connectionTokens = (getHeader(headers, "Connection") || "").toLowerCase().split(",").map(name => name.trim());
       const realIp = trustedPeer && ipHeader && !FRAMING_HEADERS.has(ipHeader.toLowerCase()) && !connectionTokens.includes(ipHeader.toLowerCase())
         ? normalizeIp(getHeader(headers, ipHeader))
         : null;
@@ -999,14 +1026,15 @@ function connectionHandler(proxyConnection) {
         return proxyConnection.end(`${httpVer} 302 Found\r\nLocation: ${safeRedirect}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       }
 
-      stripHopByHopHeaders(headers);
+      stripHopByHopHeaders(headers, connectionTokens);
       for (const name of FORWARDING_HEADERS) setHeader(headers, name);
       if (ipHeader && !FRAMING_HEADERS.has(ipHeader.toLowerCase())) setHeader(headers, ipHeader);
       if (!trustedPeer || realIp) setHeader(headers, "X-Forwarded-For", realIp || ip);
       for (const [header, value] of Object.entries(serviceOptions.modifiedHeaders || {})) {
         const name = header.toLowerCase();
         if (!HEADER_NAME.test(header)) return destroyBothConnections();
-        if ((FRAMING_HEADERS.has(name) && name !== "host") || value === true) continue;
+        if ((FRAMING_HEADERS.has(name) && name !== "host") ||
+            (webSocketRequested && WEBSOCKET_REQUEST_HEADERS.has(name)) || value === true) continue;
         if (!value) {
           setHeader(headers, header);
           continue;
@@ -1025,8 +1053,13 @@ function connectionHandler(proxyConnection) {
         setHeader(headers, header, rewritten);
       }
       if (!hostnameRegex.test(getHeader(headers, "Host") || "")) return destroyBothConnections();
-      setHeader(headers, "Content-Length", contentLengthHeader);
-      setHeader(headers, "Connection", "close");
+      setHeader(headers, "Content-Length", webSocketRequested ? undefined : contentLengthHeader);
+      setHeader(headers, "Connection", webSocketRequested ? "Upgrade" : "close");
+      if (webSocketRequested) {
+        if (getHeader(headers, "Sec-WebSocket-Key") !== webSocketKey ||
+            getHeader(headers, "Sec-WebSocket-Version") !== "13") return destroyBothConnections();
+        setHeader(headers, "Upgrade", "websocket");
+      }
 
       // Is bypassed URI
       const bypassOptions = serviceOptions.uriBypass?.[uri];
@@ -1090,7 +1123,43 @@ function connectionHandler(proxyConnection) {
           LOG.CONNECTION_ERROR && console.error(timestamp(), "[SERVICE_CONNECTION_TIMEOUT] Upstream connection timed out.");
           destroyBothConnections();
         });
-        connectionToService.on("data", i => writeProxyConnection(i));
+        if (webSocketRequested) {
+          const expectedAccept = crypto.createHash("sha1").update(webSocketKey + WEBSOCKET_GUID).digest("base64");
+          upgradeDeadline = setTimeout(destroyBothConnections, headerTimeoutMs);
+          let responseBuffer = Buffer.alloc(0);
+          function onUpgradeResponse(data) {
+            responseBuffer = Buffer.concat([responseBuffer, data]);
+            while (responseBuffer.length > 0) {
+              const end = responseBuffer.indexOf(HEADER_SEPARATOR);
+              if (end < 0) {
+                if (responseBuffer.length > MAX_REQUEST_HEADER_BYTES + HEADER_SEPARATOR.length - 1) destroyBothConnections();
+                return;
+              }
+              if (end > MAX_REQUEST_HEADER_BYTES) return destroyBothConnections();
+              const [statusLine, ...lines] = responseBuffer.subarray(0, end).toString("latin1").split("\r\n");
+              const status = /^(HTTP\/1\.[01]) ([1-5][0-9]{2})(?: [\t\x20-\x7e\x80-\xff]*)?$/.exec(statusLine);
+              if (!status || /[\r\n]/.test(statusLine)) return destroyBothConnections();
+              if (status[2] !== "101" && status[2].startsWith("1")) {
+                const next = end + HEADER_SEPARATOR.length;
+                writeProxyConnection(responseBuffer.subarray(0, next));
+                responseBuffer = responseBuffer.subarray(next);
+                continue;
+              }
+              if (status[2] === "101") {
+                if (status[1] !== "HTTP/1.1" || !isWebSocketResponse(lines, expectedAccept)) return destroyBothConnections();
+                webSocketEstablished = true;
+              }
+              clearTimeout(upgradeDeadline);
+              connectionToService.off("data", onUpgradeResponse);
+              connectionToService.on("data", writeProxyConnection);
+              writeProxyConnection(responseBuffer);
+              return;
+            }
+          }
+          connectionToService.on("data", onUpgradeResponse);
+        } else {
+          connectionToService.on("data", writeProxyConnection);
+        }
         connectionToService.on("close", () => closeProxyConnection(remainingBodyBytes > 0));
         connectionToService.on("end", () => closeProxyConnection(remainingBodyBytes > 0));
         connectionToService.on("error", err => {
@@ -1113,6 +1182,7 @@ function connectionHandler(proxyConnection) {
   proxyConnection.on("close", () => {
     clearTimeout(headerDeadline);
     clearTimeout(bodyDeadline);
+    clearTimeout(upgradeDeadline);
     closeServerConnection(true);
   });
   proxyConnection.on("end", () => {
