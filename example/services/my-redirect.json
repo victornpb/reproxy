@@ -3,7 +3,6 @@
   "proxyHostnames": [
     "media.mydomain.com",
     "jelly.mydomain.com",
-    "jellyfin.mydomain.com",
     "netflix.mydomain.com",
     "tv.mydomain.com"
   ],

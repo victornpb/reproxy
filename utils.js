@@ -299,6 +299,9 @@ function createLiveFileMap(globPattern, onRead) {
   map.unwatch = unwatch;
 
   function init() {
+    if (!fs.existsSync(watchDirectory)) {
+      fs.mkdirSync(watchDirectory, { recursive: true });
+    }
     const files = fs.readdirSync(watchDirectory);
     for (const filename of files) {
       if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {
@@ -315,45 +318,25 @@ function createLiveFileMap(globPattern, onRead) {
     }
   }
 
-  function watch() {
+  function watch(onChange) {
     map.watcher = fs.watch(watchDirectory, (eventType, filename) => {
-      if (!filename) return;
+      if (!filename || !filename.endsWith(`.${fileExtension}`) || filename.startsWith('_')) return;
       const fullPath = path.join(watchDirectory, filename);
-      if (eventType === 'rename') {
-        if (fs.existsSync(fullPath)) {
-          if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {
-            // console.log(`File added or updated: ${filename}`);
-            const key = path.basename(filename, `.${fileExtension}`);
-            try {
-              let fileContent = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
-              if (onRead) fileContent = onRead(fileContent, key, filename);
-              map.set(key, fileContent);
-            } catch (err) {
-              console.error(`Error reading JSON from ${fullPath}:`, err);
-            }
-          }
-        } else {
-          // console.log(`File removed: ${filename}`);
-          if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {
-            const key = path.basename(filename, `.${fileExtension}`);
-            map.delete(key);
-          }
-        }
-      } else if (eventType === 'change') {
-        if (filename.endsWith(`.${fileExtension}`) && !filename.startsWith('_')) {
-          // console.log(`File changed: ${filename}`);
-          const key = path.basename(filename, `.${fileExtension}`);
-          try {
-            let fileContent = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
-            if (onRead) fileContent = onRead(fileContent, key, filename);
-            map.set(key, fileContent);
-          } catch (err) {
-            console.error(`Error reading JSON from ${fullPath}:`, err);
-          }
+      const key = path.basename(filename, `.${fileExtension}`);
+      if (eventType === 'rename' && !fs.existsSync(fullPath)) {
+        if (!map.delete(key)) return;
+      } else {
+        try {
+          let fileContent = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+          if (onRead) fileContent = onRead(fileContent, key, filename);
+          map.set(key, fileContent);
+        } catch (err) {
+          console.error(`Error reading JSON from ${fullPath}:`, err);
+          return;
         }
       }
+      onChange?.();
     });
-    // console.log('Watcher started.', watchDirectory);
   }
 
   function unwatch() {
@@ -486,7 +469,7 @@ function LogFlag(levels = ['ERROR', 'WARN', 'INFO', 'DEBUG', 'VERBOSE']) {
      */
     setLevel(level) {
       if (typeof level !== 'number') throw new Error(`Invalid argument (${level})! It should be a reference (e.g.: LOG.levels.ERROR) or a number.`);
-      return this.enableLevels(level - 1 | level);
+      return this.enableLevels(level === this.levels.NONE ? level : (level - 1 | level));
     },
     /**
      * Enables specific log levels based on the provided bitmask.

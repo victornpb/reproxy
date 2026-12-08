@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  LogFlag,
   hostnameRegex,
   ipMatch,
   createIpMatcher,
@@ -11,6 +12,16 @@ const {
   parseCookies,
   objectDefaults,
 } = require('../utils');
+
+test('setting log level to zero disables every flag', () => {
+  const log = LogFlag();
+  log.setLevel(log.levels.INFO);
+  assert.equal(log.ERROR, true);
+  assert.equal(log.INFO, true);
+  log.setLevel(0);
+  assert.equal(log.currentLevel, 0);
+  assert.ok(Object.keys(log.levels).every(name => !log[name]));
+});
 
 test('hostnameRegex accepts valid hostnames with optional port and rejects injection', () => {
   assert.equal('example.com'.match(hostnameRegex)?.[1], 'example.com');

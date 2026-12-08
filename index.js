@@ -88,6 +88,8 @@ let adminServerInstance;    // admin server instance
 let proxyConfig = {};       // Proxy global config (config.json)
 let serviceDefaults = {};   // Services default config (services/_defaults.json)
 let fw = new FileWatcher(); // used to watch global files (config, html, ip lists)
+const serviceIpListWatchers = new Map();
+const serviceIpLists = new Map();
 let services = new Map();   // used to watch services/*.json, but they are dynamically maped to this map (live reloaded, included, removed)
 let globalWhitelist;
 let globalBlacklist;
@@ -121,6 +123,122 @@ function loadIpListFile(filePath) {
     : parseTxtFile(fs.readFileSync(filePath, "utf-8"));
   const matches = createIpMatcher(entries);
   return { size: entries.length, matches };
+}
+
+function watchIpListPath(absolutePath, reload, onError) {
+  const parentDirectory = path.dirname(absolutePath);
+  let watcher;
+
+  function watchDirectory(directory) {
+    // Watch the directory so replacing the list does not break the subscription.
+    const entry = path.relative(directory, absolutePath).split(path.sep)[0];
+    try {
+      const current = fs.watch(directory, (event, filename) => {
+        if (watcher !== current) return;
+        if (filename && filename !== entry && filename !== path.basename(directory)) return;
+        if (event === "rename" || !filename || directory !== parentDirectory) subscribe();
+        else reload();
+      });
+      watcher = current;
+      current.on("error", err => {
+        if (watcher !== current) return;
+        current.close();
+        watcher = undefined;
+        onError(err);
+        const parent = path.dirname(directory);
+        if (parent !== directory) watchDirectory(parent);
+      });
+      return true;
+    } catch (err) {
+      const parent = path.dirname(directory);
+      if (parent !== directory && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+        return watchDirectory(parent);
+      }
+      onError(err);
+      return false;
+    }
+  }
+
+  function subscribe() {
+    watcher?.close();
+    watcher = undefined;
+    if (watchDirectory(parentDirectory)) reload();
+  }
+
+  subscribe();
+  return () => {
+    watcher?.close();
+    watcher = undefined;
+  };
+}
+
+function watchServiceIpList(file) {
+  const absolutePath = path.resolve(file);
+  let target;
+  let closeTarget;
+  let unavailable = false;
+
+  function onError(err) {
+    if (unavailable) return;
+    unavailable = true;
+    serviceIpLists.set(file, undefined);
+    const reason = err instanceof SyntaxError ? "Invalid JSON" : (err.code || err.message);
+    LOG.SERVICE_ERROR && console.error(timestamp(), "[SERVICE_IP_LIST_ERROR]", JSON.stringify(file),
+      "is unavailable. Requests using this list will be refused.", reason);
+  }
+
+  function reload() {
+    try {
+      const list = loadIpListFile(file);
+      serviceIpLists.set(file, list);
+      if (unavailable) {
+        unavailable = false;
+        LOG.SERVICE_INFO && console.log(timestamp(), "[SERVICE_IP_LIST_RECOVERED]", JSON.stringify(file),
+          "is available again. Entries:", list.size);
+      }
+    } catch (err) {
+      onError(err);
+    }
+  }
+
+  const close = watchIpListPath(absolutePath, () => {
+    let nextTarget;
+    try {
+      nextTarget = path.resolve(path.dirname(absolutePath), fs.readlinkSync(absolutePath));
+    } catch (err) {
+      if (err.code !== "EINVAL" && err.code !== "ENOENT") return onError(err);
+    }
+    if (target === nextTarget) return reload();
+    closeTarget?.();
+    target = nextTarget;
+    closeTarget = target && target !== absolutePath ? watchIpListPath(target, reload, onError) : undefined;
+    if (!closeTarget) reload();
+  }, onError);
+  return () => {
+    close();
+    closeTarget?.();
+  };
+}
+
+function refreshServiceIpListWatchers() {
+  const paths = new Set();
+  for (const config of [serviceDefaults, ...services.values()]) {
+    for (const file of [config?.whitelist, config?.blacklist]) {
+      if (typeof file === "string" && file) paths.add(file);
+    }
+  }
+
+  for (const [file, close] of serviceIpListWatchers) {
+    if (!paths.has(file)) {
+      close();
+      serviceIpListWatchers.delete(file);
+      serviceIpLists.delete(file);
+    }
+  }
+
+  for (const file of paths) {
+    if (!serviceIpListWatchers.has(file)) serviceIpListWatchers.set(file, watchServiceIpList(file));
+  }
 }
 
 function socketTimeout(value, fallback) {
@@ -314,13 +432,13 @@ function startProxy() {
       return resolved;
     });
     const pendingPaths = new Set(paths.filter(Boolean));
-    for (const file of listPaths) if (!pendingPaths.has(file)) fw.unwatch(file);
     for (const file of pendingPaths) {
       if (!listPaths.has(file)) fw.watch(file, reloadAfterChange, { ...watchOptions, onError: reloadAfterChange });
     }
-    listPaths = pendingPaths;
     const [whitelist, blacklist] = paths.map(file => file ? loadIpListFile(file) : undefined);
     const trustedIps = createIpMatcher(config.trustedProxyIps ?? []);
+    for (const file of listPaths) if (!pendingPaths.has(file)) fw.unwatch(file);
+    listPaths = pendingPaths;
     proxyConfig = config;
     globalWhitelist = whitelist;
     globalBlacklist = blacklist;
@@ -356,9 +474,23 @@ function startProxy() {
     LOG.PROXY_DEBUG && console.log(timestamp(), "[PROXY_CONFIG] Loaded authorization HTML");
   });
 
+  // Ensure services directory exists before loading defaults or watching service files
+  const servicesDir = path.resolve("services");
+  try {
+    fs.mkdirSync(servicesDir, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(servicesDir).isDirectory()) {
+      throw new Error("services path must be a directory");
+    }
+  } catch (err) {
+    fw.unwatchAll();
+    console.error(timestamp(), "[PROXY_CONFIG_ERROR] Refusing to start:", err.message);
+    process.exit(1);
+  }
+
   // Defaults for services
   fw.watch("./services/_defaults.json", (json, filename) => {
     serviceDefaults = json;
+    refreshServiceIpListWatchers();
     LOG.SERVICE_INFO && console.log(timestamp(), `[PROXY_CONFIG] Loaded serviceDefaults config (${filename})`);
   });
 
@@ -372,14 +504,39 @@ function startProxy() {
     LOG.SERVICE_DEBUG && console.log(timestamp(), "[SERVICE_DEBUG] Loaded service file:", filename);
     return service;
   });
-  services.watch();
+  refreshServiceIpListWatchers();
+  services.watch(refreshServiceIpListWatchers);
+
+  // Validate TLS credentials before creating the server
+  let tlsOptions = {};
+  if (proxyConfig.tls) {
+    if (typeof proxyConfig.key !== "string" || !proxyConfig.key.trim() ||
+        typeof proxyConfig.cert !== "string" || !proxyConfig.cert.trim()) {
+      fw.unwatchAll();
+      services.unwatch?.();
+      for (const close of serviceIpListWatchers.values()) close();
+      console.error(timestamp(), "[PROXY_CONFIG_ERROR] Refusing to start: TLS key and cert paths are required when tls is enabled.");
+      process.exit(1);
+    }
+    try {
+      tlsOptions = {
+        key: fs.readFileSync(proxyConfig.key),
+        cert: fs.readFileSync(proxyConfig.cert),
+      };
+    } catch (err) {
+      fw.unwatchAll();
+      services.unwatch?.();
+      for (const close of serviceIpListWatchers.values()) close();
+      console.error(timestamp(), "[PROXY_CONFIG_ERROR] Refusing to start: Failed to read TLS key or cert:", err.message);
+      process.exit(1);
+    }
+  }
 
   // Start proxy server
   proxyServer = (proxyConfig.tls ? tls : net).createServer({
-    key: proxyConfig.tls ? fs.readFileSync(proxyConfig.key) : undefined,
-    cert: proxyConfig.tls ? fs.readFileSync(proxyConfig.cert) : undefined,
+    ...proxyConfig.additionalProxyServerOptions,
+    ...tlsOptions,
     handshakeTimeout: socketTimeout(proxyConfig.headerTimeoutMs, DEFAULT_HEADER_TIMEOUT_MS),
-    ...proxyConfig.additionalProxyServerOptions
   });
   proxyServer.maxConnections = Number(proxyConfig.maxConnections) > 0 ? Number(proxyConfig.maxConnections) : DEFAULT_MAX_CONNECTIONS;
   proxyServer.on(proxyConfig.tls ? "secureConnection" : "connection", connectionHandler);
@@ -600,13 +757,8 @@ function connectionHandler(proxyConnection) {
       // Whitelist
       const whitelistPath = service.whitelist || serviceDefaults?.whitelist;
       if (whitelistPath) {
-        let whitelist;
-        try {
-          whitelist = loadIpListFile(whitelistPath);
-        } catch (err) {
-          LOG.SERVICE_ERROR && console.error(timestamp(), ipFormatted, '→', hostname, `[SERVICE_WHITELIST_ERROR] Failed to load whitelist:`, err.message);
-          return proxyConnection.destroy();
-        }
+        const whitelist = serviceIpLists.get(whitelistPath);
+        if (!whitelist) return proxyConnection.destroy();
         if (!whitelist.matches(ip)) {
           LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_UNWHITELISTED] Unwhitelisted attempted to connect!`);
           return proxyConnection.destroy();
@@ -615,14 +767,9 @@ function connectionHandler(proxyConnection) {
       // Blacklist
       const blacklistPath = service.blacklist || serviceDefaults?.blacklist;
       if (blacklistPath) {
-        let blacklist;
-        try {
-          blacklist = loadIpListFile(blacklistPath);
-        } catch (err) {
-          LOG.SERVICE_ERROR && console.error(timestamp(), ipFormatted, '→', hostname, `[SERVICE_BLACKLIST_ERROR] Failed to load blacklist:`, err.message);
-          return proxyConnection.destroy();
-        }
-        if (blacklist.matches(ip)) {
+        const blacklist = serviceIpLists.get(blacklistPath);
+        if (!blacklist) return proxyConnection.destroy();
+        if (blacklist.matches(ip) || (realIp && blacklist.matches(realIp))) {
           LOG.CONNECTION_REFUSED && console.log(timestamp(), ipFormatted, '→', hostname, `[CONNECTION_REFUSED_BLACKLISTED] Blacklisted attempted to connect!`);
           return proxyConnection.destroy();
         }
@@ -651,7 +798,7 @@ function connectionHandler(proxyConnection) {
             `Connection: close\r\nContent-Length: 0\r\n\r\n`
           );
         }
-        if (cookieAuth && method === "POST" && uri.split("?", 1)[0] === "/proxy_authentication") {
+        if (cookieAuth && method === "POST" && uri.split("?", 1)[0] === "/__reproxy/login") {
           const lockoutMs = getAuthLockoutRemainingMs(rateLimitKey);
           if (lockoutMs > 0) return sendLockout(lockoutMs);
           if (contentLength > MAX_AUTH_BODY_BYTES) {
@@ -908,7 +1055,7 @@ function connectionHandler(proxyConnection) {
       const outgoingLine = `${method} ${serviceOptions.forceUri || uri} ${httpVer}`;
       if (!requestLineRegex.test(outgoingLine) || /[\r\n]/.test(outgoingLine)) return destroyBothConnections();
       const reconstructedData = Buffer.concat([
-        Buffer.from(outgoingLine), // Request line
+        Buffer.from(outgoingLine, "latin1"), // Request line
         Buffer.from("\r\n"), // New line
         Buffer.from(Object.entries(headers).map(i => `${i[0]}: ${i[1]}`).join("\r\n"), "latin1"), // Headers
         Buffer.from("\r\n\r\n"), // New line before data
@@ -928,10 +1075,10 @@ function connectionHandler(proxyConnection) {
 
         try {
           connectionToService = (serviceOptions.useTls ? tls : net).connect({
+            ...serviceOptions.additionalServerOptions,
             host: serviceOptions.serverHostname,
             port: serviceOptions.serverPort,
             rejectUnauthorized: serviceOptions.rejectUnauthorized !== false,
-            ...serviceOptions.additionalServerOptions
           });
         } catch (err) {
           LOG.CONNECTION_ERROR && console.error(timestamp(), "[SERVICE_CONNECTION_ERROR]", err.message);
@@ -944,11 +1091,11 @@ function connectionHandler(proxyConnection) {
           destroyBothConnections();
         });
         connectionToService.on("data", i => writeProxyConnection(i));
-        connectionToService.on("close", closeProxyConnection);
-        connectionToService.on("end", () => closeProxyConnection());
+        connectionToService.on("close", () => closeProxyConnection(remainingBodyBytes > 0));
+        connectionToService.on("end", () => closeProxyConnection(remainingBodyBytes > 0));
         connectionToService.on("error", err => {
           LOG.CONNECTION_ERROR && console.error(timestamp(), "[SERVICE_CONNECTION_ERROR]", err);
-          closeProxyConnection();
+          destroyBothConnections();
         });
 
         connectionToService.on("drain", () => proxyConnection.resume());
@@ -968,7 +1115,10 @@ function connectionHandler(proxyConnection) {
     clearTimeout(bodyDeadline);
     closeServerConnection(true);
   });
-  proxyConnection.on("end", closeServerConnection);
+  proxyConnection.on("end", () => {
+    if (pendingAuthPost) return destroyBothConnections();
+    closeServerConnection();
+  });
   proxyConnection.on("error", err => {
     LOG.PROXY_ERROR && console.error(timestamp(), `🖥 ${ip}`, "[PROXY_SERVER_ERROR]", err);
     closeServerConnection();
@@ -990,6 +1140,7 @@ function shutdownProxy() {
   proxyServer?.close();
   adminServerInstance?.close();
   services.unwatch?.();
+  for (const close of serviceIpListWatchers.values()) close();
   fw.unwatchAll();
   LOG.PROXY_INFO && console.log(timestamp(), "[PROXY_SHUTDOWN] Stopped.");
   process.exit(0);

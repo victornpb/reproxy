@@ -48,7 +48,7 @@ For example: `plex.yourdomain.com` → `localhost:32400`
   *(for instructions check the [readme](./example/) inside your folder)*
 
 Security notes:
-- The admin UI is disabled by default. Set `adminPort` and a random `adminToken` to enable it on loopback. Use an encrypted tunnel or a TLS terminator for remote access.
+- The admin UI is disabled by default. Set `adminPort` and a random `adminPassword` (or legacy `adminToken`) to enable it on loopback. Use an encrypted tunnel or a TLS terminator for remote access.
 - Upstream TLS certificate validation is enabled by default when `useTls` is `true`. Only set `rejectUnauthorized: false` for intentionally trusted self-signed/internal certs.
 
 5. Start the proxy  

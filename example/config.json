@@ -9,7 +9,7 @@
     "additionalProxyServerOptions": {},
     "adminPort": null,
     "adminHostname": "127.0.0.1",
-    "adminToken": null,
+    "adminPassword": null,
     "adminOrigin": null,
     "trustedProxyIps": [],
     "logLevel": {

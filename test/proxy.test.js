@@ -84,7 +84,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     requestBodyTimeoutMs: 200,
     authMaxFailures: 3,
     authLockoutMs: 60000,
-    logLevel: 0,
+    logLevel: { SERVICE_ERROR: true, SERVICE_INFO: true },
   }, null, 2));
 
   fs.writeFileSync(path.join(servicesDir, '_defaults.json'), JSON.stringify({
@@ -163,7 +163,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     proxyHostnames: ['badwl.local'],
     serverHostname: '127.0.0.1',
     serverPort: upstreamPort,
-    whitelist: 'does-not-exist.conf',
+    whitelist: 'later/allow.conf',
   }, null, 2));
   fs.writeFileSync(path.join(servicesDir, 'invalid-ip-list.json'), JSON.stringify({
     proxyHostnames: ['invalid-list.local'],
@@ -176,6 +176,11 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
     cwd: tmpDir,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const childClosed = once(child, 'close');
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+  child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
 
   // Wait for proxy port to accept connections
   await new Promise((resolve, reject) => {
@@ -195,7 +200,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
 
   t.after(async () => {
     child.kill('SIGTERM');
-    await new Promise(resolve => child.once('exit', resolve));
+    await childClosed;
     await new Promise(resolve => upstream.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -303,7 +308,7 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
 
   const formBody = 'proxy_password_form.local=pass2';
   const loginHeaders =
-    `POST /proxy_authentication?hostname=form.local HTTP/1.1\r\n` +
+    `POST /__reproxy/login?hostname=form.local HTTP/1.1\r\n` +
     `Host: form.local\r\n` +
     `Content-Type: application/x-www-form-urlencoded\r\n` +
     `Content-Length: ${Buffer.byteLength(formBody)}\r\n\r\n`;
@@ -343,9 +348,35 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   assert.match(await rawRequest(proxyPort, 'GET /private HTTP/1.1\r\nHost: form.local\r\n\r\n'), /^HTTP\/1\.1 429/);
   assert.match(await rawRequest(proxyPort, `GET /private HTTP/1.1\r\nHost: form.local\r\nCookie: ProxyAuth=${sessionToken}\r\n\r\n`), /^HTTP\/1\.1 200 OK/);
   assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: invalid-list.local\r\n\r\n'), '');
-  fs.writeFileSync(path.join(tmpDir, 'default-deny.conf'), '127.0.0.0/8\n');
-  assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: go.local\r\n\r\n'), '');
-  fs.writeFileSync(path.join(tmpDir, 'default-deny.conf'), '');
+  async function expectServiceReply(host, expected, uri = '/') {
+    const deadline = Date.now() + 3500;
+    let reply;
+    do {
+      reply = await rawRequest(proxyPort, `GET ${uri} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+      if (expected.test(reply)) return;
+      await delay(40);
+    } while (Date.now() < deadline);
+    assert.match(reply, expected, `Expected the watched IP policy to take effect for ${host}`);
+  }
+
+  const inheritedBlacklist = path.join(tmpDir, 'default-deny.conf');
+  fs.writeFileSync(inheritedBlacklist, '127.0.0.0/8\n');
+  await expectServiceReply('go.local', /^$/);
+  fs.writeFileSync(inheritedBlacklist, '');
+  await expectServiceReply('go.local', /^HTTP\/1\.1 302/);
+  fs.unlinkSync(inheritedBlacklist);
+  await expectServiceReply('go.local', /^$/);
+  fs.writeFileSync(inheritedBlacklist, '');
+  await expectServiceReply('go.local', /^HTTP\/1\.1 302/);
+
+  const laterDirectory = path.join(tmpDir, 'later');
+  fs.mkdirSync(laterDirectory);
+  fs.writeFileSync(path.join(laterDirectory, 'allow.conf'), '127.0.0.1\n');
+  await expectServiceReply('badwl.local', /^HTTP\/1\.1 200/);
+  fs.renameSync(laterDirectory, path.join(tmpDir, 'moved'));
+  await expectServiceReply('badwl.local', /^$/);
+  fs.renameSync(path.join(tmpDir, 'moved'), laterDirectory);
+  await expectServiceReply('badwl.local', /^HTTP\/1\.1 200/);
 
   const configFile = path.join(tmpDir, 'config.json');
   const config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
@@ -361,8 +392,40 @@ test('reverse proxy routing, auth, security hardening, and bypass', async (t) =>
   assert.equal(payload.headers['x-forwarded-for'], '2001:db8::a');
 
   fs.writeFileSync(path.join(tmpDir, 'default-allow.conf'), '192.0.2.20\n');
-  assert.equal(await rawRequest(proxyPort, 'GET /health HTTP/1.1\r\nHost: public.local\r\n\r\n'), '');
+  await expectServiceReply('public.local', /^$/, '/health');
   assert.equal(await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: go.local\r\n\r\n'), '');
+
+  // A service config reload picks up a newly referenced list.
+  const replacementList = path.join(tmpDir, 'replacement-allow.json');
+  fs.writeFileSync(replacementList, '["127.0.0.1"]');
+  fs.writeFileSync(path.join(servicesDir, 'redirect.json'), JSON.stringify({
+    proxyHostnames: ['go.local'],
+    redirect: 'https://example.com/target',
+    whitelist: 'replacement-allow.json',
+  }));
+  await expectServiceReply('go.local', /^HTTP\/1\.1 302/);
+  const pendingList = path.join(tmpDir, 'pending-allow.json');
+  fs.writeFileSync(pendingList, '[null]');
+  fs.renameSync(pendingList, replacementList);
+  await expectServiceReply('go.local', /^$/);
+  fs.writeFileSync(replacementList, '[');
+  await delay(100);
+  await expectServiceReply('go.local', /^$/);
+  fs.writeFileSync(replacementList, '["127.0.0.1"]');
+  await expectServiceReply('go.local', /^HTTP\/1\.1 302/);
+
+  const linkedList = path.join(laterDirectory, 'linked-allow.json');
+  fs.symlinkSync(linkedList, pendingList);
+  fs.renameSync(pendingList, replacementList);
+  await expectServiceReply('go.local', /^$/);
+  fs.writeFileSync(linkedList, '["127.0.0.1"]');
+  await expectServiceReply('go.local', /^HTTP\/1\.1 302/);
+
+  t.after(async () => {
+    await childClosed;
+    assert.equal(stderr.match(/\[SERVICE_IP_LIST_ERROR\] "replacement-allow\.json"/g)?.length, 2);
+    assert.equal(stdout.match(/\[SERVICE_IP_LIST_RECOVERED\] "replacement-allow\.json"/g)?.length, 2);
+  });
 });
 
 test('global policy fails closed at startup and reloads atomically', { timeout: 15_000 }, async (t) => {
@@ -472,4 +535,237 @@ test('existing installation without adminToken auto-generates and enforces a sec
     headers: { Authorization: `Bearer ${secret}` },
   });
   assert.equal(authRes.status, 200);
+});
+
+test('startup creates missing services directory and reports missing TLS files cleanly', { timeout: 10_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-startup-diag-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const tlsPort = await getFreePort();
+  const configFile = path.join(dir, 'config.json');
+  fs.writeFileSync(configFile, JSON.stringify({
+    port: tlsPort,
+    hostname: '127.0.0.1',
+    tls: true,
+    key: 'missing.key',
+    cert: 'missing.crt',
+    logLevel: 0,
+  }));
+
+  const tlsFail = spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  let tlsStderr = '';
+  tlsFail.stderr.on('data', chunk => { tlsStderr += chunk.toString('utf8'); });
+  const [tlsCode] = await once(tlsFail, 'exit');
+  assert.equal(tlsCode, 1);
+  assert.match(tlsStderr, /\[PROXY_CONFIG_ERROR\].*TLS/);
+
+  const port = await getFreePort();
+  fs.writeFileSync(configFile, JSON.stringify({
+    port,
+    hostname: '127.0.0.1',
+    tls: false,
+    logLevel: 0,
+  }));
+  // Remove services directory if created by earlier step
+  fs.rmSync(path.join(dir, 'services'), { recursive: true, force: true });
+
+  const child = spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: 'ignore' });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await exited;
+  });
+
+  const deadline = Date.now() + 5000;
+  let connected = false;
+  do {
+    try {
+      await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port }, () => { s.destroy(); resolve(); });
+        s.on('error', reject);
+      });
+      connected = true;
+      break;
+    } catch {
+      await delay(50);
+    }
+  } while (Date.now() < deadline);
+
+  assert.equal(connected, true, 'Proxy should start without pre-existing services directory');
+  assert.equal(fs.existsSync(path.join(dir, 'services')), true);
+});
+
+test('per-service IP lists enforce realIp behind trustedProxyIps and preserve latin1 URI bytes', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-realip-latin1-'));
+  const servicesDir = path.join(dir, 'services');
+  fs.mkdirSync(servicesDir, { recursive: true });
+
+  let lastRawRequestLine = null;
+  const rawUpstream = net.createServer(socket => {
+    const chunks = [];
+    socket.on('data', chunk => {
+      chunks.push(chunk);
+      const buf = Buffer.concat(chunks);
+      const lineEnd = buf.indexOf('\r\n');
+      if (lineEnd !== -1) {
+        lastRawRequestLine = buf.subarray(0, lineEnd);
+        socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok');
+      }
+    });
+  });
+  await new Promise(resolve => rawUpstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = rawUpstream.address().port;
+  const proxyPort = await getFreePort();
+  const unusedPort = await getFreePort();
+
+  fs.writeFileSync(path.join(dir, 'svc-allow.conf'), '127.0.0.1\n');
+  fs.writeFileSync(path.join(dir, 'svc-deny.conf'), '203.0.113.50\n');
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    port: proxyPort,
+    hostname: '127.0.0.1',
+    tls: false,
+    trustedProxyIps: ['127.0.0.1'],
+    requestBodyTimeoutMs: 2000,
+    logLevel: 0,
+  }));
+  fs.writeFileSync(path.join(servicesDir, 'app.json'), JSON.stringify({
+    proxyHostnames: ['app.local'],
+    serverHostname: '127.0.0.1',
+    serverPort: upstreamPort,
+    realIpHeader: 'X-Forwarded-Client',
+    whitelist: 'svc-allow.conf',
+    blacklist: 'svc-deny.conf',
+  }));
+  fs.writeFileSync(path.join(servicesDir, 'down.json'), JSON.stringify({
+    proxyHostnames: ['down.local'],
+    serverHostname: '127.0.0.1',
+    serverPort: unusedPort,
+    auth: true,
+    authType: 'form',
+    authPassword: 'secret',
+    authCookie: 'ProxyAuth',
+  }));
+
+  const child = spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: 'ignore' });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await exited;
+    await new Promise(resolve => rawUpstream.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // Wait for proxy to listen
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      await new Promise((resolve, reject) => {
+        const s = net.connect({ host: '127.0.0.1', port: proxyPort }, () => { s.destroy(); resolve(); });
+        s.on('error', reject);
+      });
+      break;
+    } catch {
+      await delay(50);
+    }
+  }
+
+  // Blacklisted realIp behind trusted proxy must be blocked
+  const blockedRes = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: app.local\r\nX-Forwarded-Client: 203.0.113.50\r\n\r\n');
+  assert.equal(blockedRes, '');
+
+  // Whitelisted realIp behind trusted proxy must be allowed, and latin1 0xe9 byte in URI must be preserved
+  const reqPrefix = Buffer.from('GET /caf', 'latin1');
+  const reqByte = Buffer.from([0xe9]);
+  const reqSuffix = Buffer.from(' HTTP/1.1\r\nHost: app.local\r\nX-Forwarded-Client: 203.0.113.10\r\n\r\n', 'latin1');
+  const allowedRes = await rawRequest(proxyPort, Buffer.concat([reqPrefix, reqByte, reqSuffix]));
+  assert.match(allowedRes, /200 OK/);
+  assert.deepEqual(lastRawRequestLine, Buffer.concat([Buffer.from('GET /caf', 'latin1'), Buffer.from([0xe9]), Buffer.from(' HTTP/1.1', 'latin1')]));
+
+  // Half-closed incomplete auth POST must close promptly rather than hanging until bodyDeadline
+  const halfCloseStart = Date.now();
+  await new Promise((resolve, reject) => {
+    const s = net.connect({ host: '127.0.0.1', port: proxyPort }, () => {
+      s.end('POST /__reproxy/login HTTP/1.1\r\nHost: down.local\r\nContent-Length: 100\r\n\r\npartial');
+    });
+    s.on('close', resolve);
+    s.on('error', err => { if (err.code !== 'ECONNRESET') reject(err); });
+    s.setTimeout(1000, () => s.destroy(new Error('Half-closed auth POST hung')));
+  });
+  assert.ok(Date.now() - halfCloseStart < 800);
+});
+
+test('failed config.json reload keeps FileWatcher active on prior valid whitelist', { timeout: 10_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxy-watcher-desync-'));
+  const servicesDir = path.join(dir, 'services');
+  fs.mkdirSync(servicesDir, { recursive: true });
+
+  const upstream = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Length': 2 });
+    res.end('ok');
+  });
+  await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamPort = upstream.address().port;
+  const proxyPort = await getFreePort();
+
+  const configFile = path.join(dir, 'config.json');
+  const wlFile = path.join(dir, 'wl.conf');
+  fs.writeFileSync(wlFile, '127.0.0.1\n');
+  fs.writeFileSync(configFile, JSON.stringify({
+    port: proxyPort,
+    hostname: '127.0.0.1',
+    tls: false,
+    whitelist: 'wl.conf',
+    logLevel: 0,
+  }));
+  fs.writeFileSync(path.join(servicesDir, 'app.json'), JSON.stringify({
+    proxyHostnames: ['app.local'],
+    serverHostname: '127.0.0.1',
+    serverPort: upstreamPort,
+  }));
+
+  const child = spawn(process.execPath, [indexJs, 'start'], { cwd: dir, stdio: 'ignore' });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await exited;
+    await new Promise(resolve => upstream.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try {
+      const res = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: app.local\r\n\r\n');
+      if (res.includes('200 OK')) break;
+    } catch {}
+    await delay(50);
+  }
+
+  // Trigger a failed config reload pointing to a missing whitelist
+  fs.writeFileSync(configFile, JSON.stringify({
+    port: proxyPort,
+    hostname: '127.0.0.1',
+    tls: false,
+    whitelist: 'missing-wl.conf',
+    logLevel: 0,
+  }));
+  await delay(800);
+
+  // Restore config.json to wl.conf and edit wl.conf to remove 127.0.0.1
+  fs.writeFileSync(configFile, JSON.stringify({
+    port: proxyPort,
+    hostname: '127.0.0.1',
+    tls: false,
+    whitelist: 'wl.conf',
+    logLevel: 0,
+  }));
+  fs.writeFileSync(wlFile, '10.0.0.1\n');
+  const watchDeadline = Date.now() + 3000;
+  let afterEdit = '';
+  while (Date.now() < watchDeadline) {
+    afterEdit = await rawRequest(proxyPort, 'GET / HTTP/1.1\r\nHost: app.local\r\n\r\n');
+    if (afterEdit === '') break;
+    await delay(100);
+  }
+  assert.equal(afterEdit, '', 'Watcher on prior active whitelist should remain active after failed reload');
 });
