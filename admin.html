@@ -1934,23 +1934,55 @@
 
                     <div v-if="getPasswordType() === 'single_pw'" class="field">
                       <label class="field-label">Password</label>
-                      <input type="text" v-model="currService.config.authPassword" placeholder="Enter shared password">
+                      <div class="input-with-action">
+                        <input
+                          :type="showServicePasswords ? 'text' : 'password'"
+                          v-model="currService.config.authPassword"
+                          autocomplete="new-password"
+                          placeholder="Enter shared password"
+                        >
+                        <button type="button" class="btn" @click="showServicePasswords = !showServicePasswords">
+                          {{ showServicePasswords ? 'Hide' : 'Show' }}
+                        </button>
+                      </div>
                     </div>
 
                     <div v-if="getPasswordType() === 'multiple_pw'" class="field">
-                      <label class="field-label">Passwords</label>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                        <label class="field-label" style="margin:0;">Passwords</label>
+                        <button type="button" class="btn btn-sm" @click="showServicePasswords = !showServicePasswords">
+                          {{ showServicePasswords ? 'Hide' : 'Show' }}
+                        </button>
+                      </div>
                       <div v-for="(pass, index) in currService.config.authPassword" :key="index" class="row-editor">
-                        <input type="text" class="grow" v-model="currService.config.authPassword[index]" :placeholder="'Password ' + (index + 1)">
+                        <input
+                          :type="showServicePasswords ? 'text' : 'password'"
+                          class="grow"
+                          v-model="currService.config.authPassword[index]"
+                          autocomplete="new-password"
+                          :placeholder="'Password ' + (index + 1)"
+                        >
                         <button type="button" class="btn btn-sm" @click="currService.config.authPassword.splice(index, 1)">Remove</button>
                       </div>
                       <button type="button" class="btn btn-sm" @click="currService.config.authPassword.push('')">+ Add Password</button>
                     </div>
 
                     <div v-if="getPasswordType() === 'multiple_user_pw'" class="field">
-                      <label class="field-label">Users &amp; Passwords</label>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                        <label class="field-label" style="margin:0;">Users &amp; Passwords</label>
+                        <button type="button" class="btn btn-sm" @click="showServicePasswords = !showServicePasswords">
+                          {{ showServicePasswords ? 'Hide' : 'Show' }}
+                        </button>
+                      </div>
                       <div v-for="(row, index) in userPasswordRows" :key="index" class="row-editor">
                         <input type="text" class="grow" v-model="row.user" placeholder="Username">
-                        <input type="text" class="grow" v-model="row.pass" placeholder="Password">
+                        <input
+                          :type="showServicePasswords ? 'text' : 'password'"
+                          class="grow"
+                          v-model="row.pass"
+                          autocomplete="new-password"
+                          placeholder="Password"
+                        >
                         <button type="button" class="btn btn-sm" @click="removeUser(index)">Remove</button>
                       </div>
                       <button type="button" class="btn btn-sm" @click="addUser">+ Add User</button>
@@ -2178,6 +2210,7 @@
           loginPassword: '',
           showLoginPassword: false,
           showAdminPassword: false,
+          showServicePasswords: false,
           adminPasswordInput: '',
 
           config: { port: null, hostname: '', key: '', cert: '', whitelist: '', blacklist: '', trustedProxyIps: [] },
@@ -2560,6 +2593,7 @@
         },
         editService(name) {
           this.errorMessage = '';
+          this.showServicePasswords = false;
           this.originalServiceName = name || '';
           if (!name) {
             this.currService = {
